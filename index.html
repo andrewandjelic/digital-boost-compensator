@@ -241,7 +241,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
               <div class="dv-read">
                 <div class="dv-cell dv-plate"><b id="dv-speed">0</b><span>km/h</span><small id="dv-mph">0 mph</small></div>
                 <div class="dv-cell dv-plate"><b id="dv-rpm">0</b><span>rpm</span><div class="dv-bar"><i id="dv-rpmbar"></i></div></div>
-                <div class="dv-cell dv-plate"><b id="dv-gear">N</b><span id="dv-gearmode">gear</span></div>
+                <div class="dv-cell dv-plate"><b id="dv-gear">N</b><span id="dv-gearmode">gear</span><small id="dv-drive"></small></div>
                 <div class="dv-cell dv-plate"><b id="dv-grade">0</b><span>% grade</span><small id="dv-elev"></small></div>
               </div>
               <div class="dv-flag" id="dv-flag" hidden></div>
@@ -253,8 +253,13 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
           <div class="stage-bar">
             <span class="hint">Take the wheel on the</span>
             <div class="seg" role="group" aria-label="Start driving from">
-              <button type="button" data-place="highway">Highway</button><button type="button" data-place="pass">Mountain pass</button><button type="button" data-place="city">City</button>
+              <button type="button" data-place="highway">Highway</button><button type="button" data-place="pass">Mountain pass</button><button type="button" data-place="city">City</button><button type="button" data-place="trail">Trail</button><button type="button" data-place="sand">Sand</button>
             </div>
+            <div class="seg" role="group" aria-label="Weather">
+              <button type="button" data-seg="weather" data-value="dry">Dry</button><button type="button" data-seg="weather" data-value="wet">Wet</button>
+            </div>
+            <button type="button" class="btn small" id="drive-low" aria-pressed="false" title="LT230 low range, 3.32 to 1 (key L). Only at a walking pace.">Low range</button>
+            <button type="button" class="btn small" id="drive-lock" aria-pressed="false" title="Lock the centre differential (key X). For loose ground.">Diff lock</button>
             <div class="seg" role="group" aria-label="Camera and listening position">
               <button type="button" data-seg="listen" data-value="cabin">Cabin</button>
               <button type="button" data-seg="listen" data-value="bay">Hood</button>
@@ -263,7 +268,9 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
             <span class="spacer"></span>
             <button type="button" class="btn small" id="drive-expand">Expand</button>
           </div>
-          <p class="hint">Click the view, then: <b>W</b> pedal, <b>S</b> brake (hold at a stop to back up), <b>A D</b> steer, <b>&uarr; &darr;</b> change gear, <b>Q</b> auto gears, <b>C</b> camera, <b>R</b> back on the road, <b>G</b> line the trucks up, <b>F</b> full window, <b>Esc</b> let go. Drag with the mouse to look around, or to swing the chase camera round the truck; the wheel zooms once the view is clicked; double-click puts the view back. When you let go, an autopilot keeps the truck on the loop road with the pedal where the Pedal slider is, so you can change the pump settings while it drives.</p>
+          <p class="hint">Click the view, then: <b>W</b> pedal, <b>S</b> brake (hold at a stop to back up), <b>Space</b> stamp on the brakes, <b>A D</b> steer, <b>Shift</b> clutch (hold it, rev, let go: a clutch dump), <b>&uarr; &darr;</b> change gear, <b>Q</b> auto gears, <b>L</b> low range, <b>X</b> centre diff lock, <b>C</b> camera, <b>R</b> back on the road, <b>G</b> line the trucks up, <b>F</b> full window, <b>Esc</b> let go. Drag with the mouse to look around, or to swing the chase camera round the truck; the wheel zooms once the view is clicked; double-click puts the view back. When you let go, an autopilot keeps the truck on the loop road with the pedal where the Pedal slider is, so you can change the pump settings while it drives.</p>
+          <p class="hint">The steering winds on for as long as you hold the key: a tap is a small correction, and holding it at speed takes the front wheels past what their tyres can use, so the truck understeers (more lock, more squeal, a wider line). For crawling, <b>+</b> and <b>&minus;</b> set a pedal position that stays put (1 % steps up to 20 %, then 5 %; hold the key to keep stepping; the Pedal slider does the same) until you touch W, S or Space. The buttons under the view leave you at the wheel. Click anywhere else on the page and you let go: on the loop road the autopilot eases the truck into its lane, and anywhere else it straightens up and brakes gently to a stop.</p>
+          <p class="hint">Each wheel has its own grip, from the ground it stands on and the weight on it. Under braking dry tarmac holds about 1 g (in a corner about 0.65 g), wet tarmac 0.62, gravel and dirt 0.6, grass 0.55 (0.36 wet), sand 0.45 and mud 0.32, and the soft ones drag as well. The three differentials are open, as on the truck: an axle pushes no harder than twice what its lighter wheel can hold, so a wheel with no weight on it spins and the rest wait. <b>X</b> locks the centre one, which is what gets all four turning on loose ground. <b>S</b> is firm braking that only locks wheels where grip is short; <b>Space</b> locks them anywhere (there is no ABS), and a truck with locked wheels does not steer. On a climb the driver in the model eases the pedal when the wheels spin, unless you dumped the clutch. The <b>Trail</b> button starts 3.4 km of gravel, lakeside mud with a ford, and a hill climbed in pitches of 20 to 38 % with ruts, rock steps and an axle twister. <b>L</b> low range (3.32 to 1, picked at a walking pace) and the locked centre diff make it far easier, and in the wet the last pitch stops the truck. <b>Sand</b> starts on the flat by the lake.</p>
           <p class="hint">You sit in the green truck; it has the pump picked above the pump view, and the disc on its spare wheel is that pump's colour. The other truck is orange for the stock pump or blue for the digital head. It gets the same pedal, gear and road, and is drawn as far ahead or behind as it has pulled. In Free drive the land under the truck sets the grade the engine model sees; scripted runs play on the highway, the 7 % ramp or the pass. The 15.8 km loop: 4.5 km of flat highway, a climb of 325 m at 7 to 9 %, and the same back down.</p>
         </div>
       </div>
@@ -418,6 +425,11 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
         <div class="fields">
           <div class="field"><label for="x-boost">Boost limit</label><output id="x-boost-out"></output><input type="range" id="x-boost" min="0.8" max="1.6" step="0.05"><span class="hint">Wastegate or vane setting. Allisport pre-sets your VNT to 1.25 bar. How early it spools is my estimate.</span></div>
         </div>
+        <div class="seg" role="group" aria-label="Body and tyres">
+          <button type="button" data-seg="trim" data-value="factory">Factory body and tyres</button>
+          <button type="button" data-seg="trim" data-value="dressed">As driven</button>
+        </div>
+        <p class="hint">As driven is your truck: the snorkel, A-bar, light bar and roof gear (drag coefficient 0.75 against 0.66 bare, from your wind-tunnel study), 80 kg of fittings and all-terrain tyres that roll harder as speed rises (those two are assumed). It is what sets the top speed: about 130 km/h on the level against 141 to 147 for the factory body, with the same engine.</p>
         <div class="seg" role="group" aria-label="Exhaust system">
           <button type="button" data-seg="exhaust" data-value="stock">Factory exhaust</button>
           <button type="button" data-seg="exhaust" data-value="delete">No centre silencer</button>
@@ -713,15 +725,16 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="sim.js?v=1795997310"></script>
+<script src="sim.js?v=1796017621"></script>
 <script src="view3d.js?v=1795989633"></script>
-<script src="track.js?v=1795996252"></script>
-<script src="drive.js?v=1796000576"></script>
+<script src="track.js?v=1796014114"></script>
+<script src="chassis.js?v=1796016056"></script>
+<script src="drive.js?v=1796017647"></script>
 <script src="ir.js?v=1795994687"></script>
 <script src="voice.js?v=1795999472"></script>
 <script src="idle.js?v=1796000070"></script>
-<script src="audio.js?v=1795999487"></script>
-<script src="app.js?v=1795996809"></script>
+<script src="audio.js?v=1796014281"></script>
+<script src="app.js?v=1796017561"></script>
 
 </body>
 </html>

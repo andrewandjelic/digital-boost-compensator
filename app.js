@@ -140,7 +140,7 @@
     { key: 'q', title: 'Fuel per stroke', unit: 'mm³', min: 0, max: 75, fmt: f1 },
     { key: 'lambda', title: 'Lambda', unit: 'air excess', min: 1, max: 3, fmt: fLam, threshold: { value: 1.3, label: 'smoke starts below', below: true } },
     { key: 'opacity', title: 'Smoke', unit: '%, estimated from lambda', min: 0, max: 100, fmt: f0, threshold: { value: 15, label: 'visible above' } },
-    { key: 'egt', title: 'EGT before turbo', unit: '°C', min: 100, max: 900, fmt: f0, threshold: { value: () => world.cfg.digi.egtLimit, label: 'digital limit' } },
+    { key: 'egt', title: 'EGT before turbo (500 °C is 932 °F)', unit: '°C', min: 100, max: 900, fmt: f0, threshold: { value: () => world.cfg.digi.egtLimit, label: 'digital limit' } },
     { key: 'torque', title: 'Torque', unit: 'N m', min: 0, max: 350, fmt: f0 },
     { key: 'rpm', title: 'Engine speed', unit: 'rpm', min: 500, max: 4500, fmt: f0 },
     { key: 'speedKmh', title: 'Road speed', unit: 'km/h', min: 0, max: 160, fmt: f0 },
@@ -233,7 +233,7 @@
         world: world,
         onTakeWheel: () => takeWheel(null),
         onWake: () => { if (!running) setRunning(true); },
-        onGear: () => { syncFree(); dirty = true; },
+        onGear: () => { syncFree(); syncDrive(); dirty = true; },
         onCamera: (v) => setListen(v),
         onExpand: (on) => { $('drive-expand').textContent = on ? 'Shrink' : 'Expand'; },
       });
@@ -244,6 +244,12 @@
     if (audio) audio.setPosition(v);
     if (drive) drive.setCamera(v);
     syncSeg('listen', v); dirty = true;
+  }
+  /** The drive view's own buttons: range, centre differential, weather. */
+  function syncDrive() {
+    $('drive-low').setAttribute('aria-pressed', !!world.manual.low);
+    $('drive-lock').setAttribute('aria-pressed', !!world.manual.lock);
+    syncSeg('weather', drive && drive.wet ? 'wet' : 'dry');
   }
   /** Free drive from one of the named places (or from where the truck is), with the keys live. */
   function takeWheel(place) {
@@ -271,12 +277,13 @@
 
   // ---------- readouts ----------
   const READ = [
-    ['Engine speed', 'rpm', (o) => f0(o.rpm)], ['Gear', '', (o) => (o.gear ? String(o.gear) : 'N')],
+    ['Engine speed', 'rpm', (o) => f0(o.rpm)], ['Gear', '', (o) => (o.gear < 0 ? 'R' : o.gear ? (o.low ? 'L' : '') + o.gear : 'N')],
     ['Road speed', 'km/h', (o) => f1(o.speedKmh)],
     ['Pedal', '%', (o) => f0(o.pedal * 100)], ['Boost', 'bar', (o) => f2(o.boost)],
     ['Fuel injected', 'mm³', (o) => f1(o.q)], ['Full-load limit', 'mm³', (o) => f1(o.qStop)],
     ['Pin position', 'mm', (o) => f2(o.z)], ['Lambda', '', (o) => (o.lambda > 9.9 ? '>10' : f2(o.lambda))],
-    ['EGT', '°C', (o) => f0(o.egt)], ['Smoke', '%', (o) => f0(o.opacity)],
+    // both scales: the bench works in Celsius, the truck's VDO gauge reads Fahrenheit
+    ['EGT', '°C (°F)', (o) => f0(o.egt) + ' (' + f0(o.egt * 1.8 + 32) + ')'], ['Smoke', '%', (o) => f0(o.opacity)],
     ['Torque', 'N m', (o) => f0(o.torque)], ['Power', 'kW', (o) => f0(Math.max(0, o.powerKw))],
     ['Fuel flow', 'L/h', (o) => f1(o.fuelLph)],
   ];
@@ -327,7 +334,7 @@
     const sc = world.scenario, tb = $('summary').tBodies[0]; tb.innerHTML = '';
     const rows = [];
     if (sc.goal) rows.push([sc.goal.text, (k) => (world.rigs[k].goalT ? world.rigs[k].goalT.toFixed(1) + ' s' : 'not yet')]);
-    rows.push(['Peak smoke', (k) => f0(stats[k].smoke) + ' %'], ['Peak EGT', (k) => f0(stats[k].egt) + ' °C'],
+    rows.push(['Peak smoke', (k) => f0(stats[k].smoke) + ' %'], ['Peak EGT', (k) => f0(stats[k].egt) + ' °C (' + f0(stats[k].egt * 1.8 + 32) + ' °F)'],
       ['Peak torque', (k) => f0(stats[k].torque) + ' N m'], ['Distance', (k) => f0(world.rigs[k].dist) + ' m'],
       ['Fuel used', (k) => (world.rigs[k].fuelUsedMg / 835).toFixed(0) + ' mL']);
     rows.forEach((r) => {
@@ -337,6 +344,9 @@
       tb.appendChild(tr);
     });
   }
+
+  // The bench opens with the truck as Andrew drives it (see TRIMS in sim.js); Factory is one click away.
+  world.setTrim('dressed');
 
   // ---------- transport ----------
   let running = false, speed = 1, acc = 0, stepN = 0;
@@ -352,6 +362,7 @@
     $('scenario-blurb').textContent = world.scenario.blurb;
     $('free-controls').hidden = name !== 'free';
     if (name === 'free') { $('pedal').value = Math.round(world.manual.pedal * 100); syncFree(); }
+    if (drive) syncDrive();
     syncEnv(); queueDyno(); updateSummary(); dirty = true;
   }
   function advance(n) {
@@ -389,7 +400,7 @@
     bindRange('m-smoke', () => cm.restStop, (v) => { cm.restStop = v; }, (v) => v.toFixed(1) + ' mm pre-travel', customMech),
     bindRange('d-lambda', () => cd.lambdaMin, (v) => { cd.lambdaMin = v; }, (v) => v.toFixed(2), customMode),
     bindRange('d-qmax', () => cd.qMax, (v) => { cd.qMax = v; }, (v) => v.toFixed(0) + ' mm³', customMode),
-    bindRange('d-egt', () => cd.egtLimit, (v) => { cd.egtLimit = v; }, (v) => v.toFixed(0) + ' °C', customMode),
+    bindRange('d-egt', () => cd.egtLimit, (v) => { cd.egtLimit = v; }, (v) => v.toFixed(0) + ' °C (' + (v * 1.8 + 32).toFixed(0) + ' °F)', customMode),
     bindRange('d-speed', () => cd.stepperSpeed, (v) => { cd.stepperSpeed = v; }, (v) => v.toFixed(0) + ' mm/s'),
     bindRange('d-err', () => cd.pumpError, (v) => { cd.pumpError = v; }, (v) => (v > 0 ? '+' : '') + v.toFixed(0) + ' %'),
     bindRange('d-pexp', () => cd.pedalExp, (v) => { cd.pedalExp = v; }, (v) => (v < 0.95 ? 'eager, ' : v > 1.05 ? 'gentle, ' : 'linear, ') + v.toFixed(1)),
@@ -408,7 +419,8 @@
     ];
     return () => r.forEach((f) => f());
   })();
-  const syncPedal = bindRange('pedal', () => Math.round(world.manual.pedal * 100), (v) => { world.manual.pedal = v / 100; }, (v) => v.toFixed(0) + ' %');
+  // In the drive view a pedal set here stays put (a hand throttle) until W, S or Space is touched
+  const syncPedal = bindRange('pedal', () => Math.round(world.manual.pedal * 100), (v) => { world.manual.pedal = v / 100; if (drive) drive.holdPedal(v / 100); }, (v) => v.toFixed(0) + ' %');
   function syncSeg(group, value) {
     document.querySelectorAll('[data-seg="' + group + '"]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.value === value));
   }
@@ -428,6 +440,8 @@
     if (g === 'speed') speed = parseFloat(v);
     if (g === 'turbo') { world.setTurbo(v); syncBoost(); queueDyno(); }
     if (g === 'governor') cg.governor = v;
+    if (g === 'trim') world.setTrim(v);
+    if (g === 'weather' && drive) drive.setWet(v === 'wet');
     if (g === 'listen') { if (audio) audio.setPosition(v); if (drive) drive.setCamera(v); }
     syncSeg(g, v); dirty = true;
   });
@@ -443,6 +457,18 @@
   document.querySelectorAll('[data-place]').forEach((b) => b.addEventListener('click', () => takeWheel(b.dataset.place)));
   $('drive-expand').addEventListener('click', () => { if (drive) { drive.setExpanded(!drive.expanded); drive.focusView(); } });
   $('dv-close').addEventListener('click', () => { if (drive) drive.setExpanded(false); });
+  // The buttons under the drive view must not take the keyboard away from the truck: a press on one
+  // leaves the focus where it was, so a truck being driven stays driven.
+  const driveBar = document.querySelector('.drive .stage-bar');
+  if (driveBar) driveBar.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+  // range and centre differential: Free drive only, so the first press takes the wheel
+  const driveToggle = (id, f) => $(id).addEventListener('click', () => {
+    if (!drive) return;
+    if (world.scenarioName !== 'free') takeWheel(null);
+    f(); syncDrive(); drive.focusView();
+  });
+  driveToggle('drive-low', () => drive.setLow(!world.manual.low));
+  driveToggle('drive-lock', () => drive.setLock(!world.manual.lock));
   $('labels-on').addEventListener('change', (e) => { if (view) view.showLabels = e.target.checked; dirty = true; });
   $('zoom-in').addEventListener('click', () => { if (view) view.zoom(0.85); dirty = true; });
   $('zoom-out').addEventListener('click', () => { if (view) view.zoom(1.18); dirty = true; });
@@ -495,6 +521,12 @@
       rpm: o.rpm || 720, load: Math.min(1.15, (o.q || 0) / 62), air: Math.min(1.2, ((o.airMg || 0) * (o.rpm || 0)) / 4.8e6),
       turbo: window.DieselVoice.turboSpeed(o.pr || 1, o.rpm || 720), kmh: o.speedKmh || 0,
       vnt: cg.turbo === 'vnt' ? 1 : 0, turboMix: turboMix, on: running ? 1 : 0,
+    });
+    // the tyres: only the drive view knows what they stand on, and only in Free drive do they slip
+    const free = drive && world.scenarioName === 'free', sn = free ? drive.snd : null;
+    audio.surface({
+      on: running && free ? 1 : 0, kmh: Math.abs(o.speedKmh || 0), kind: sn ? sn.kind : 'tarmac', wet: sn ? sn.wet : 0,
+      screech: sn ? sn.screech : 0, scrub: sn ? sn.scrub : 0, roll: sn ? sn.roll : 0, splash: sn ? sn.splash : 0, hop: sn ? sn.hop : 0,
     });
   }
 
@@ -551,6 +583,7 @@
   pushHardware(); setHead('digi');
   syncSeg('mech-preset', cm.preset); syncSeg('digi-mode', cd.mode); syncSeg('fault', cd.fault); syncSeg('speed', '1');
   syncSeg('turbo', cg.turbo); syncSeg('governor', cg.governor); syncSeg('listen', audio ? audio.position : 'cabin'); syncSeg('exhaust', cg.exhaust);
+  syncSeg('trim', world.cfg.vehicle.trim);
   loadScenario('pull3'); finish(); setRunning(false);
   computeDyno(); showView();
   requestAnimationFrame(frame);

@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   const A = { on: false, mode: 'off', ctx: null, post: null, master: null, analyser: null, volume: 0.9, error: '',
-    position: 'cabin', air: 0.5, conv: null, buffers: {}, eng: null, idle: null };
+    position: 'cabin', air: 0.5, conv: null, buffers: {}, eng: null, idle: null, tyres: null };
   const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   // Where you sit. Each position has its own impulse response and its own balance of the parts.
   // Engine bay and exhaust are matched to the microphone that was there. The cabin has no recording
@@ -27,6 +27,67 @@
       // wind 10 % on the first cabin version), folded in here so the sliders can sit at their defaults
       gTurbo: 0.12, gBpf: 0, steady: 0.5, rushBase: 0.1, windBase: 0.4, gGear: 3, hiss50: 1 },
   };
+  // How loud the tyres are from each seat, and how much of their top end gets through (Hz).
+  const TYRE_SEAT = { cabin: [0.5, 2600], bay: [0.7, 7000], exhaust: [1, 9500] };
+  // What each kind of ground sounds like under a tyre: crunch (grit), hiss, and a low rumble or squelch.
+  const TYRE_GROUND = {
+    tarmac: [0, 0, 0], gravel: [1, 0.25, 0.5], dirt: [0.45, 0.3, 0.6], grass: [0.12, 0.35, 0.4],
+    sand: [0.06, 0.9, 0.3], mud: [0.04, 0.2, 1], rock: [0.5, 0.15, 0.5],
+  };
+  /** The tyre sounds, built from noise: a screech for rubber sliding on tarmac, a crunch of many small
+   *  bursts for grit, a hiss for sand and wet roads, a low rumble for soft ground, a splash for water.
+   *  Nothing here is recorded or matched to a recording: the levels are set by measurement against the
+   *  engine's own level so the tyres sit under it, and by ear they are untested. */
+  function buildTyres(ctx, dest) {
+    const sr = ctx.sampleRate, nb = ctx.createBuffer(1, sr * 2, sr), nd = nb.getChannelData(0);
+    let seed = 20261129; const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+    for (let i = 0; i < nd.length; i++) nd[i] = rnd() * 2 - 1;
+    const cb = ctx.createBuffer(1, sr * 3, sr), cd = cb.getChannelData(0);
+    for (let g = 0; g < 1600; g++) {                          // grit: 1600 bursts of 2 to 10 ms, a few of them big
+      const len = Math.floor(sr * (0.002 + 0.008 * rnd())), at = Math.floor(rnd() * (cd.length - len - 1));
+      const amp = Math.pow(rnd(), 3) * 0.9 + 0.05, k = 0.25 + 0.6 * rnd();
+      let lp = 0;
+      for (let i = 0; i < len; i++) { lp += k * ((rnd() * 2 - 1) - lp); cd[at + i] += amp * lp * Math.exp(-5 * i / len); }
+    }
+    const src = (buf) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(); return s; };
+    const filt = (type, f, q) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q) b.Q.value = q; return b; };
+    const gain = (v) => { const g = ctx.createGain(); g.gain.value = v; return g; };
+    const noise = src(nb), grit = src(cb), out = filt('lowpass', 9500), level = gain(1);
+    out.connect(level); level.connect(dest);
+    // screech: a rough tone and noise through two narrow bands, the way a sliding tyre sings
+    const saw = ctx.createOscillator(); saw.type = 'sawtooth'; saw.frequency.value = 420; saw.start();
+    const sawG = gain(0.05), bp1 = filt('bandpass', 840, 11), bp2 = filt('bandpass', 1760, 8), bp2G = gain(0.55), scr = gain(0);
+    saw.connect(sawG); sawG.connect(bp1); sawG.connect(bp2); noise.connect(bp1); noise.connect(bp2);
+    bp1.connect(scr); bp2.connect(bp2G); bp2G.connect(scr); scr.connect(out);
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 8.5; lfo.start();      // axle tramp chops it into chirps
+    const lfoG = gain(0); lfo.connect(lfoG); lfoG.connect(scr.gain);
+    const hissF = filt('highpass', 2600), hiss = gain(0); noise.connect(hissF); hissF.connect(hiss); hiss.connect(out);
+    const gritF = filt('highpass', 650), crunch = gain(0); grit.connect(gritF); gritF.connect(crunch); crunch.connect(out);
+    const lowF = filt('lowpass', 210), low = gain(0); noise.connect(lowF); lowF.connect(low); low.connect(out);
+    const splF = filt('bandpass', 1700, 0.6), splash = gain(0); noise.connect(splF); splF.connect(splash); splash.connect(out);
+    return { out, level, saw, bp1, bp2, scr, lfoG, hiss, crunch, grit, low, splash, wob: 0 };
+  }
+  /** Sets the tyre sounds. p: {on, kmh, kind, wet, screech, scrub, roll, splash, hop} as the drive view
+   *  gives them: screech, scrub and roll are shares of the truck's weight that slide on tarmac, churn
+   *  loose ground, or roll over it. */
+  function setTyres(T, p, t, seat) {
+    const set = (prm, v, tc) => prm.setTargetAtTime(v, t, tc || 0.04);
+    const on = p.on ? 1 : 0, g = TYRE_GROUND[p.kind] || TYRE_GROUND.tarmac, wet = p.wet ? 1 : 0, v = Math.min(1.4, (p.kmh || 0) / 90);
+    const sc = Math.min(1.3, (p.screech || 0) * (wet ? 0.4 : 1)), hop = Math.min(1, p.hop || 0);
+    const sLvl = on * 1.8 * Math.pow(sc, 0.7);
+    T.wob += (Math.random() - 0.5) * 0.02 - T.wob * 0.1;      // the note wanders a little, as a real squeal does
+    const f1 = (760 + 300 * Math.min(1, sc)) * (1 + T.wob);
+    set(T.bp1.frequency, f1, 0.03); set(T.bp2.frequency, f1 * 2.1, 0.03); set(T.saw.frequency, f1 / 2, 0.03);
+    set(T.scr.gain, sLvl * (1 - 0.45 * hop)); set(T.lfoG.gain, sLvl * 0.45 * hop);
+    const scrub = Math.min(1.4, p.scrub || 0), roll = Math.min(1.3, p.roll || 0);
+    set(T.crunch.gain, on * g[0] * (0.5 * roll + 0.75 * scrub), 0.06);
+    set(T.grit.playbackRate, 0.75 + 0.5 * roll + 0.35 * scrub, 0.1);
+    set(T.hiss.gain, on * (g[1] * (0.045 * roll + 0.1 * scrub) + wet * (0.035 * v + 0.12 * (p.screech || 0))), 0.06);
+    set(T.low.gain, on * g[2] * (0.5 * roll + 0.7 * scrub), 0.08);
+    set(T.splash.gain, on * 0.22 * Math.min(1.2, p.splash || 0), 0.05);
+    set(T.out.frequency, seat[1], 0.1); set(T.level.gain, seat[0], 0.1);
+  }
+
   function settings() {
     const p = POSITIONS[A.position], a = A.air;
     // the steady hiss: none with the slider at 0, the position's own default (hiss50) at 50 %,
@@ -108,8 +169,14 @@
       });
       idleTone();
     }
+    A.tyres = buildTyres(ctx, comp);
     comp.connect(A.master); A.master.connect(ctx.destination); A.master.connect(A.analyser);
   }
+  A.buildTyres = buildTyres; A.setTyres = setTyres; A.TYRE_SEAT = TYRE_SEAT;    // also used by the offline level check
+  /** The tyres on the ground (see setTyres). */
+  A.surface = function (p) {
+    if (A.on && A.tyres) setTyres(A.tyres, p, A.ctx.currentTime, TYRE_SEAT[A.position] || TYRE_SEAT.cabin);
+  };
 
   A.start = async function () {
     const AC = window.AudioContext || window.webkitAudioContext;

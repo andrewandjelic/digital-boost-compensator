@@ -1,17 +1,27 @@
 /* Drive view: a low-poly world that shows what the bench's two trucks are doing.
- * Needs three.js r128 (global THREE) and track.js (global Track). x east, z south, y up, metres.
+ * Needs three.js r128 (global THREE), track.js (global Track) and chassis.js (global ChassisModel).
+ * x east, z south, y up, metres.
  *
  * Scripted runs are played on the loop road (flat runs on the highway, the towing run on the 7 % ramp,
- * the altitude pull on the pass). In Free drive the truck in focus is steered here (W A S D, or an
- * autopilot that keeps to the loop) and the land under it sets the grade the physics model sees.
+ * the altitude pull on the pass). In Free drive the truck in focus is driven here (W A S D, or an
+ * autopilot that keeps to the loop). The chassis model moves it: each wheel stands on its own patch of
+ * ground with its own grip, so the truck can spin its wheels, slide, lock its brakes and lift a wheel.
+ * The land under it sets the grade and the rolling resistance the engine model sees.
  * The other truck gets the same pedal, gear and road, and is drawn at the distance it has gained or lost.
  */
 (function (root) {
   'use strict';
-  const T = root.THREE, TK = root.Track;
-  if (!T || !TK) { root.DriveView = null; return; }
+  const T = root.THREE, TK = root.Track, CM = root.ChassisModel;
+  if (!T || !TK || !CM) { root.DriveView = null; return; }
   const clamp = TK.clamp, lerp = TK.lerp, smooth = TK.smooth;
-  const WB = 2.36, WHEEL_R = 0.41;                     // Defender 90 wheelbase and tyre radius, m
+  const WB = 2.36, TRACK_W = 1.49, WHEEL_R = 0.41;     // Defender 90 wheelbase, track and tyre radius, m
+  const UNDER = 0.0034;                                // rad of extra lock per m/s2 of cornering: how much the truck understeers
+  // what each kind of ground throws up behind a wheel: colour, how thick, how long it hangs
+  const DUST = {
+    gravel: [0.66, 0.62, 0.52, 0.22, 1.5], dirt: [0.55, 0.45, 0.33, 0.24, 1.6], grass: [0.52, 0.50, 0.36, 0.14, 1.2],
+    sand: [0.66, 0.59, 0.42, 0.34, 1.8], mud: [0.31, 0.24, 0.17, 0.5, 0.75], rock: [0.6, 0.58, 0.55, 0.12, 1.0],
+  };
+  const GROUND = { gravel: [0.53, 0.51, 0.46], dirt: [0.47, 0.37, 0.26], mud: [0.29, 0.22, 0.16], sand: [0.72, 0.66, 0.47], rock: [0.50, 0.49, 0.47] };
   const BODY = { mech: 0xcf6a2e, digi: 0x2f7bd6 };    // the other truck wears its pump's chart colour
   const HERO = 0x2f5b3f;                               // the truck you sit in: Defender green, like Andrew's
   const NAME = { mech: 'Stock pump', digi: 'Digital head' };
@@ -58,8 +68,9 @@
     const gw = tr.gw, gh = tr.gh, c = tr.B.cell, n = gw * gh, H = tr.H;
     const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
     const C = {
-      sand: [0.80, 0.75, 0.56], bed: [0.36, 0.47, 0.44], g1: [0.42, 0.60, 0.30], g2: [0.55, 0.66, 0.34],
+      sand: [0.74, 0.68, 0.49], bed: [0.36, 0.47, 0.44], g1: [0.42, 0.60, 0.30], g2: [0.55, 0.66, 0.34],
       forest: [0.29, 0.46, 0.27], rock: [0.53, 0.51, 0.48], snow: [0.95, 0.96, 0.98], verge: [0.56, 0.62, 0.36],
+      mud: [0.36, 0.31, 0.23],
     };
     const rnd = TK.mulberry(7);
     for (let j = 0; j < gh; j++) {
@@ -68,9 +79,11 @@
         const hx = H[j * gw + Math.min(gw - 1, i + 1)] - H[j * gw + Math.max(0, i - 1)];
         const hz = H[Math.min(gh - 1, j + 1) * gw + i] - H[Math.max(0, j - 1) * gw + i];
         const slope = Math.hypot(hx, hz) / (2 * c), nz = TK.fbm(x / 300, z / 300, 2);
+        const kind = tr.landKind(x, z, y);
         let cl;
-        if (y < tr.WATER + 0.4) cl = C.bed;
-        else if (y < tr.WATER + 2.4) cl = C.sand;
+        if (y < tr.WATER - 0.1) cl = C.bed;
+        else if (kind === tr.SURF.MUD) cl = C.mud;
+        else if (kind === tr.SURF.SAND) cl = C.sand;
         else {
           cl = mix3(C.g1, C.g2, clamp(nz + 0.5, 0, 1));
           cl = mix3(cl, C.forest, 0.65 * smooth(50, 240, y));
@@ -132,6 +145,38 @@
     return [road, lines];
   }
 
+  // ---------- the off-road trail: its own fine grid of ground, drawn exactly as the tyres feel it ----------
+  function buildTrail(tr) {
+    const tl = tr.trail, n = tl.N, nu = tl.nu, cols = nu + 2, pos = new Float32Array(n * cols * 3), col = new Float32Array(n * cols * 3);
+    const verge = [0.50, 0.55, 0.33], rnd = TK.mulberry(31);
+    for (let i = 0; i < n; i++) {
+      const c = Math.cos(tl.PSI[i]), s = Math.sin(tl.PSI[i]), half = tl.HALF[i], g = GROUND[tr.KINDS[tl.KIND[i]]] || GROUND.dirt;
+      const shade = 0.9 + 0.2 * rnd();
+      for (let j = 0; j < cols; j++) {
+        const k = (i * cols + j) * 3, skirt = j === 0 || j === cols - 1, u = skirt ? (j === 0 ? -2 : 2) : tl.U[j - 1];
+        const q = tl.qAt(u, half) + (skirt ? Math.sign(u) * 2.2 : 0);          // metres to the left of the trail
+        const y = skirt ? tl.H[i * nu + (j === 0 ? 0 : nu - 1)] - 1.9 : tl.H[i * nu + j - 1];
+        pos[k] = tl.X[i] + c * q; pos[k + 1] = y; pos[k + 2] = tl.Z[i] - s * q;
+        // hollows are drawn darker and humps lighter, so ruts, steps and moguls read from a distance
+        const w = Math.abs(u) <= 1 ? 0 : Math.abs(u) >= 2 ? 1 : 0.6, jit = shade * (0.95 + 0.1 * rnd()) * clamp(1 + 2.2 * (y - tl.E[i]), 0.62, 1.3);
+        for (let m = 0; m < 3; m++) col[k + m] = lerp(g[m], verge[m], w) * jit;
+      }
+    }
+    const idx = new Uint32Array((n - 1) * (cols - 1) * 6);
+    let t = 0;
+    for (let i = 0; i < n - 1; i++) {
+      for (let j = 0; j < cols - 1; j++) {
+        const a = i * cols + j, b = a + 1, cc = a + cols, d = cc + 1;      // j runs right to left, i runs along the trail
+        idx[t++] = a; idx[t++] = cc; idx[t++] = b; idx[t++] = b; idx[t++] = cc; idx[t++] = d;
+      }
+    }
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.BufferAttribute(pos, 3));
+    g.setAttribute('color', new T.BufferAttribute(col, 3));
+    g.setIndex(new T.BufferAttribute(idx, 1));
+    return new T.Mesh(g, new T.MeshPhongMaterial({ vertexColors: true, flatShading: true, shininess: 0, specular: 0x000000, side: T.DoubleSide }));
+  }
+
   // ---------- the city ----------
   function buildCity(tr) {
     const s = new Soup(), c = tr.city, rnd = TK.mulberry(21);
@@ -150,13 +195,16 @@
   // ---------- trees and marker posts ----------
   function buildScatter(tr, scene) {
     const B = tr.B, rnd = TK.mulberry(98), q = {}, conifer = [], broad = [];
+    const tq = {};
     const tryTree = (x, z, forceBroad) => {
       if (x < B.x0 + 30 || x > B.x1 - 30 || z < B.z0 + 30 || z > B.z1 - 30) return;
       if (!forceBroad && tr.cityDist(x, z) < 14) return;
       tr.nearest(x, z, 24, q);
       if (q.d < q.hw + 6.5) return;
+      if (tr.trail.near(x, z, 16, tq, true).d < 13) return;
       const y = forceBroad ? 0.14 : tr.heightAt(x, z);
       if (y < tr.WATER + 0.8 || y > 470) return;
+      if (!forceBroad && tr.landKind(x, z, y) !== tr.SURF.GRASS) return;
       if (Math.abs(tr.heightAt(x + 6, z) - tr.heightAt(x - 6, z)) + Math.abs(tr.heightAt(x, z + 6) - tr.heightAt(x, z - 6)) > 9) return;
       (!forceBroad && (y > 110 || rnd() < 0.3) ? conifer : broad).push([x, y, z, 0.7 + rnd() * 0.9, rnd()]);
     };
@@ -225,6 +273,10 @@
     };
     const group = new T.Group(), slope = new T.Group(), tilt = new T.Group(), upper = new T.Group(), interior = new T.Group();
     group.add(slope); slope.add(tilt); tilt.add(upper, interior); interior.visible = false;
+    // The two live axles sit in the ground's own frame, not the body's: each follows the ground under
+    // its own pair of wheels while the body rides above on the springs.
+    const axles = [new T.Group(), new T.Group()];
+    axles[0].position.set(0, WHEEL_R, 1.18); axles[1].position.set(0, WHEEL_R, -1.18); slope.add(axles[0], axles[1]);
     const flat = (p, m, parent) => {
       const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(p), 3));
       g.computeVertexNormals();
@@ -385,8 +437,13 @@
     const rimG = new T.CylinderGeometry(0.25, 0.25, 0.28, 10); rimG.rotateZ(Math.PI / 2);
     const s1 = new T.BoxGeometry(0.29, 0.06, 0.44), s2 = new T.BoxGeometry(0.29, 0.44, 0.06), capG = new T.BoxGeometry(0.3, 0.09, 0.09);
     const wheels = [], pivots = [];
-    [[0.745, 1.18], [-0.745, 1.18], [0.745, -1.18], [-0.745, -1.18]].forEach((w, i) => {
-      const pv = new T.Group(); pv.position.set(w[0], WHEEL_R, w[1]); tilt.add(pv);
+    axles.forEach((ax, k) => {
+      box(ax, 1.34, 0.11, 0.11, 0, 0, 0, M.black);                     // axle tube
+      box(ax, 0.3, 0.27, 0.28, -0.2, 0, 0, M.black);                   // differential, off to the right as on a Land Rover
+      both((sd) => box(ax, 0.05, 0.06, 0.8, 0.42 * sd, 0.03, k ? 0.42 : -0.42, M.black));   // radius arms back to the chassis
+    });
+    [[0.745, 0], [-0.745, 0], [0.745, 1], [-0.745, 1]].forEach((w, i) => {
+      const pv = new T.Group(); pv.position.set(w[0], 0, 0); axles[w[1]].add(pv);
       const wh = new T.Group(); pv.add(wh);
       wh.add(new T.Mesh(tyreG, M.tyre), new T.Mesh(rimG, M.rim), new T.Mesh(s1, M.spoke), new T.Mesh(s2, M.spoke), new T.Mesh(capG, M.alu));
       wheels.push(wh); if (i < 2) pivots.push(pv);
@@ -405,7 +462,12 @@
     const shadow = new T.Mesh(new T.PlaneGeometry(3.0, 5.6), new T.MeshBasicMaterial({
       map: new T.CanvasTexture(cv), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }));
     shadow.rotation.x = -Math.PI / 2; shadow.position.set(0, 0.04, -0.02); slope.add(shadow);
-    return { group, slope, tilt, upper, interior, sw, wheels, pivots, trailer, M, tailMat: M.tail, spin: 0, pitch: 0, roll: 0, emit: 0, dust: 0 };
+    return {
+      group, slope, tilt, upper, interior, sw, wheels, pivots, axles, trailer, M, tailMat: M.tail, pitch: 0, roll: 0, emit: 0, dust: 0,
+      wspin: [0, 0, 0, 0], wd: [0, 0, 0, 0], hw: [0, 0, 0, 0], mk: [null, null, null, null], tramp: 0, kind: 0,
+      // the body on its springs: height, pitch and bank, each with its rate, chasing the ground under the wheels
+      by: 0, byV: 0, bp: 0, bpV: 0, bb: 0, bbV: 0, fresh: true,
+    };
   }
 
   // ---------- smoke and dust: round puffs drawn as points ----------
@@ -454,6 +516,48 @@
     a.position.needsUpdate = true; a.aColor.needsUpdate = true; a.aSize.needsUpdate = true;
   };
 
+  // ---------- tyre marks on the tarmac: a ring of flat quads, the oldest overwritten ----------
+  function Marks(scene, n) {
+    this.n = n; this.next = 0; this.pos = new Float32Array(n * 12);
+    const idx = new Uint32Array(n * 6);
+    for (let i = 0; i < n; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6);
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.BufferAttribute(this.pos, 3)); g.setIndex(new T.BufferAttribute(idx, 1));
+    this.mesh = new T.Mesh(g, new T.MeshBasicMaterial({ color: 0x0c0d0f, transparent: true, opacity: 0.5, depthWrite: false,
+      side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -5 }));
+    this.mesh.frustumCulled = false; this.mesh.renderOrder = 2; scene.add(this.mesh);
+  }
+  /** A strip from a to b ({x, y, z}), w metres wide. */
+  Marks.prototype.add = function (a, b, w) {
+    const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz); if (l < 1e-3) return;
+    const nx = dz / l * w / 2, nz = -dx / l * w / 2, k = this.next * 12, p = this.pos;
+    p[k] = a.x + nx; p[k + 1] = a.y; p[k + 2] = a.z + nz; p[k + 3] = a.x - nx; p[k + 4] = a.y; p[k + 5] = a.z - nz;
+    p[k + 6] = b.x - nx; p[k + 7] = b.y; p[k + 8] = b.z - nz; p[k + 9] = b.x + nx; p[k + 10] = b.y; p[k + 11] = b.z + nz;
+    this.next = (this.next + 1) % this.n; this.mesh.geometry.attributes.position.needsUpdate = true;
+  };
+
+  // ---------- rain: short streaks falling round the camera ----------
+  function Rain(scene, n) {
+    this.n = n; this.pos = new Float32Array(n * 6); this.seed = new Float32Array(n * 3);
+    for (let i = 0; i < n * 3; i++) this.seed[i] = Math.random();
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(this.pos, 3));
+    this.lines = new T.LineSegments(g, new T.LineBasicMaterial({ color: 0xdfe8f0, transparent: true, opacity: 0.38, depthWrite: false }));
+    this.lines.frustumCulled = false; this.lines.visible = false; this.lines.renderOrder = 6; scene.add(this.lines); this.t = 0;
+  }
+  Rain.prototype.update = function (cam, dt, vx, vz) {
+    this.t += dt;
+    const p = this.pos, sd = this.seed, R = 26, Hh = 16;
+    for (let i = 0; i < this.n; i++) {
+      // each drop keeps its place in a box that travels with the camera, and falls through it again and again
+      const x = cam.x + (((sd[i * 3] * 2 * R - cam.x) % (2 * R)) + 2 * R) % (2 * R) - R;
+      const z = cam.z + (((sd[i * 3 + 2] * 2 * R - cam.z) % (2 * R)) + 2 * R) % (2 * R) - R;
+      const y = cam.y + Hh / 2 - ((sd[i * 3 + 1] * Hh + this.t * 15) % Hh), k = i * 6;
+      p[k] = x; p[k + 1] = y; p[k + 2] = z;
+      p[k + 3] = x - vx * 0.03; p[k + 4] = y + 0.55; p[k + 5] = z - vz * 0.03;      // the streak leans back with your speed
+    }
+    this.lines.geometry.attributes.position.needsUpdate = true;
+  };
+
   // ---------- the view ----------
   function DriveView(wrap, opts) {
     const $ = (id) => document.getElementById(id);
@@ -466,8 +570,9 @@
     scene.background = new T.Color(HAZE[0], HAZE[1], HAZE[2]);
     scene.fog = new T.Fog(scene.background.getHex(), 350, 4600);
     this.camera = new T.PerspectiveCamera(62, 16 / 9, 0.25, 12000);
-    scene.add(new T.HemisphereLight(0xe8f1ff, 0x77805f, 0.82));
+    const hemi = new T.HemisphereLight(0xe8f1ff, 0x77805f, 0.82); scene.add(hemi);
     const sun = new T.DirectionalLight(0xfff1d8, 0.72); sun.position.set(-0.45, 0.8, 0.4); scene.add(sun);
+    this.lights = { hemi, sun };
     const fill = new T.DirectionalLight(0xdfe8ff, 0.24); fill.position.set(0.5, 0.3, -0.45); scene.add(fill);   // lifts the shaded sides
 
     // sky: a dome that follows the camera, haze at the horizon and blue overhead
@@ -481,7 +586,9 @@
     this.sky.renderOrder = -1; this.sky.frustumCulled = false; scene.add(this.sky);
 
     scene.add(buildTerrain(tr));
-    buildRoad(tr).forEach((m) => scene.add(m));
+    const roadParts = buildRoad(tr); roadParts.forEach((m) => scene.add(m));
+    this.roadMat = roadParts[0].material;
+    scene.add(buildTrail(tr));
     scene.add(buildCity(tr));
     this.treeCount = buildScatter(tr, scene);
     const water = new T.Mesh(new T.PlaneGeometry(40000, 40000), new T.MeshLambertMaterial({ color: 0x4f8db5 }));
@@ -489,12 +596,23 @@
 
     this.trucks = { mech: makeTruck(), digi: makeTruck() };
     scene.add(this.trucks.mech.group, this.trucks.digi.group);
-    this.puffs = new Puffs(scene, 900);
+    this.puffs = new Puffs(scene, 1700);
+    this.marks = new Marks(scene, 1400);
+    this.rain = new Rain(scene, 1100);
+    // the truck you drive: where it is, how it slides, what each wheel stands on
+    this.ch = new CM.Chassis();
+    const gs = {};
+    this.sample = (x, z, out) => { out.h = tr.ground(x, z); out.kind = tr.KINDS[tr.ground.surface]; out.depth = tr.ground.depth; };
 
     // state
     this.focus = 'digi'; this.cam = 'cabin'; this.active = false; this.expanded = false; this.visible = true;
-    this.keys = {}; this.p = { x: 0, z: 0, psi: 0, y: 0 }; this.delta = 0; this.brake = 0; this.rev = 0; this.grade = 0; this.rough = 0;
+    this.keys = {}; this.p = { x: 0, z: 0, psi: 0, y: 0 }; this.delta = 0; this.brake = 0; this.grade = 0;
     this.latAcc = 0; this.ap = { delta: 0, brake: 0, cut: 0, lost: false }; this.apT = 0;
+    this.revT = 0; this.hold = false; this.holdT = 0; this.dumped = false; this.wet = false; this.note = ''; this.noteT = 0;
+    this.handP = null;      // a pedal position set with + and - (or the page's slider): it stays until W, S or Space is touched
+    this.wasActive = false; this.cruiseP = 0.3; this.apNew = true; this.apOff = 0;
+    // what the sound needs to know about the tyres (see BenchAudio.surface)
+    this.snd = { screech: 0, scrub: 0, roll: 0, splash: 0, kind: 'tarmac', wet: 0, hop: 0 };
     this.trail = []; this.trailD = 0; this.gapRef = 0; this.ghostOn = false; this.gp = { x: 0, z: 0, psi: 0 };
     this.q = {}; this.tmp = {}; this.snap = true; this.camPos = new T.Vector3(); this.hudT = 0; this.sizeW = 0; this.sizeH = 0;
     this.v1 = new T.Vector3(); this.v2 = new T.Vector3(); this.qt = new T.Quaternion();
@@ -502,10 +620,11 @@
     this.orb = { cabin: { yaw: 0, pitch: 0, zoom: 1 }, bay: { yaw: 0, pitch: 0, zoom: 1 }, exhaust: { yaw: 0, pitch: 0, zoom: 1 } };
     this.paint();
     tr.posAt(tr.marks.highway, -4.9, this.tmp); Object.assign(this.p, { x: this.tmp.x, z: this.tmp.z, psi: this.tmp.psi });
+    this.ch.place(this.p.x, this.p.z, this.p.psi);
 
     // read-outs
     this.el = {};
-    ['who', 'sw', 'gap', 'speed', 'mph', 'rpm', 'rpmbar', 'gear', 'gearmode', 'grade', 'elev', 'flag', 'msg', 'map', 'pip']
+    ['who', 'sw', 'gap', 'speed', 'mph', 'rpm', 'rpmbar', 'gear', 'gearmode', 'drive', 'grade', 'elev', 'flag', 'msg', 'map', 'pip']
       .forEach((k) => { this.el[k] = $('dv-' + k); });
     this.mapBase = this.drawMapBase();
 
@@ -564,14 +683,56 @@
   /** Which truck you sit in. In Free drive the seat moves to where that truck is. */
   DriveView.prototype.setFocus = function (kind) {
     if (kind === this.focus) return;
-    if (this.world.scenarioName === 'free' && this.ghostOn) Object.assign(this.p, this.gp);
+    if (this.world.scenarioName === 'free' && this.ghostOn) { Object.assign(this.p, this.gp); this.ch.place(this.p.x, this.p.z, this.p.psi); }
     this.focus = kind; this.trail.length = 0; this.trailD = this.world.rigs[kind].dist; this.snap = true;
     this.ghostSnap = true; this.paint();
   };
   DriveView.prototype.onLoad = function () {
-    this.trail.length = 0; this.trailD = 0; this.gapRef = 0; this.delta = 0; this.brake = 0; this.rev = 0; this.snap = true;
-    this.ghostSnap = true;
+    this.trail.length = 0; this.trailD = 0; this.gapRef = 0; this.delta = 0; this.brake = 0; this.snap = true;
+    this.ghostSnap = true; this.revT = 0; this.hold = false; this.dumped = false; this.handP = null;
+    this.apNew = true; this.ap.none = false;
     this.world.manual.cut = 0;
+    this.ch.place(this.p.x, this.p.z, this.p.psi);
+    // a truck at rest starts on its hand brake with the clutch down, so it does not creep off at tick-over
+    const w = this.world;
+    if (w.scenarioName === 'free' && Math.abs(w.rigs[this.focus].v) < 0.3) { this.hold = true; this.holdT = 0; w.rigs.mech.declutch = w.rigs.digi.declutch = true; }
+    this.trucks.mech.fresh = this.trucks.digi.fresh = true;
+    this.trucks.mech.mk.fill(null); this.trucks.digi.mk.fill(null);
+  };
+  /** Rain: less grip on every surface (most of all on tarmac and grass), a grey sky, spray. */
+  DriveView.prototype.setWet = function (on) {
+    this.wet = !!on;
+    const sky = on ? [0.60, 0.64, 0.69] : [1, 1, 1], haze = on ? [0.62, 0.66, 0.70] : HAZE;
+    this.sky.material.color.setRGB(sky[0], sky[1], sky[2]);
+    this.scene.background.setRGB(haze[0], haze[1], haze[2]); this.scene.fog.color.copy(this.scene.background);
+    this.scene.fog.near = on ? 120 : 350; this.scene.fog.far = on ? 2300 : 4600;
+    this.lights.hemi.intensity = on ? 0.74 : 0.82; this.lights.sun.intensity = on ? 0.3 : 0.72;
+    this.roadMat.color.setScalar(on ? 0.62 : 1);
+    this.rain.lines.visible = this.wet;
+  };
+  DriveView.prototype.say = function (text) { this.note = text; this.noteT = 2.6; };
+  /** The page's Pedal slider was moved: hold that much pedal (a hand throttle) until a pedal key is touched. */
+  DriveView.prototype.holdPedal = function (p) { this.handP = p > 0.005 ? p : null; };
+  /** The + and - keys: step the held pedal up or down, 1 % at a time up to 20 % (for crawling), then 5 %. */
+  DriveView.prototype.nudgePedal = function (dir) {
+    const w = this.world;
+    if (w.scenarioName !== 'free' || w.manual.reverse) return;
+    const cur = this.handP !== null ? this.handP : 0, step = (dir > 0 ? cur < 0.199 : cur <= 0.201) ? 0.01 : 0.05;
+    const p = clamp(Math.round((cur + dir * step) * 100) / 100, 0, 1);
+    this.handP = p > 0.005 ? p : null;
+    this.say(this.handP === null ? 'Pedal let go.' : 'Pedal held at ' + Math.round(p * 100) + ' %. W, S or Space lets it go.');
+  };
+  /** Low range can only be picked at a walking pace, as on the real lever. */
+  DriveView.prototype.setLow = function (on) {
+    const w = this.world, rig = w.rigs[this.focus];
+    if (w.scenarioName !== 'free' || on === w.manual.low) return;
+    if (Math.abs(rig.v) > 2.3) { this.say('Slow to a walking pace to change range.'); return; }
+    w.manual.low = on; this.say(on ? 'Low range: 3.32 to 1.' : 'High range: 1.41 to 1.'); this.o.onGear();
+  };
+  DriveView.prototype.setLock = function (on) {
+    const w = this.world;
+    if (w.scenarioName !== 'free' || on === w.manual.lock) return;
+    w.manual.lock = on; this.say(on ? 'Centre differential locked: for loose ground.' : 'Centre differential open.'); this.o.onGear();
   };
   DriveView.prototype.teleport = function (name) {
     const pl = this.tr.places[name]; if (!pl) return;
@@ -580,6 +741,8 @@
       const right = lerp(2.0, 4.9, clamp((this.tmp.hw - 4) / 2.5, 0, 1));
       this.p.x = this.tmp.x - Math.cos(this.tmp.psi) * right; this.p.z = this.tmp.z + Math.sin(this.tmp.psi) * right; this.p.psi = this.tmp.psi;
     } else { this.p.x = pl.x; this.p.z = pl.z; this.p.psi = pl.psi; }
+    const w = this.world;
+    ['mech', 'digi'].forEach((k) => { w.rigs[k].v = w.rigs[k].vw = 0; w.rigs[k].spin = false; });
     this.onLoad();
   };
   DriveView.prototype.backToRoad = function () {
@@ -588,11 +751,14 @@
     const dir = Math.cos(p.psi - q.psi) >= 0 ? 1 : -1, lane = lerp(2.0, 4.9, clamp((q.hw - 4) / 2.5, 0, 1));
     tr.posAt(q.s, lane * dir, this.tmp);
     p.x = this.tmp.x; p.z = this.tmp.z; p.psi = wrapPi(this.tmp.psi + (dir < 0 ? Math.PI : 0));
-    w.rigs.mech.v = w.rigs.digi.v = 0; this.trail.length = 0; this.delta = 0; this.snap = true; this.ghostSnap = true;
+    ['mech', 'digi'].forEach((k) => { w.rigs[k].v = w.rigs[k].vw = 0; w.rigs[k].spin = false; });
+    w.manual.reverse = false;
+    this.trail.length = 0; this.delta = 0; this.snap = true; this.ghostSnap = true; this.ch.place(p.x, p.z, p.psi);
+    this.apNew = true; this.ap.none = false;
   };
   DriveView.prototype.lineUp = function () {
     const w = this.world, a = w.rigs[this.focus], b = w.rigs[this.focus === 'mech' ? 'digi' : 'mech'];
-    b.v = a.v; b.gear = a.gear; this.gapRef = w.rigs.digi.dist - w.rigs.mech.dist;
+    b.v = a.v; b.vw = a.vw; b.gear = a.gear; this.gapRef = w.rigs.digi.dist - w.rigs.mech.dist;
   };
   DriveView.prototype.gap = function () {            // metres the other truck is ahead of the one in focus
     const w = this.world, d = w.rigs.digi.dist - w.rigs.mech.dist - (w.scenarioName === 'free' ? this.gapRef : 0);
@@ -601,11 +767,15 @@
 
   DriveView.prototype.onKey = function (e, down) {
     const code = e.code, wasd = code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD';
-    const arrows = code === 'ArrowUp' || code === 'ArrowDown';
-    if (!(wasd || arrows || ['KeyQ', 'KeyC', 'KeyR', 'KeyG', 'KeyF', 'Escape', 'Space'].indexOf(code) >= 0)) return;
+    const arrows = code === 'ArrowUp' || code === 'ArrowDown', held = code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight';
+    const trim = code === 'Equal' || code === 'NumpadAdd' ? 1 : code === 'Minus' || code === 'NumpadSubtract' ? -1 : 0;
+    if (!(wasd || arrows || held || trim || ['KeyQ', 'KeyC', 'KeyR', 'KeyG', 'KeyF', 'KeyL', 'KeyX', 'Escape'].indexOf(code) >= 0)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
+    if (trim) { if (down) this.nudgePedal(trim); return; }           // holding the key keeps stepping
     if (wasd) this.keys[code] = down;
+    if (code === 'Space') this.keys.Space = down;                    // stamp on the brakes
+    if (held && code !== 'Space') this.keys.Shift = down;            // the clutch pedal
     if (!down || e.repeat) return;
     const w = this.world;
     if (code === 'Escape') { if (this.expanded) this.setExpanded(false); else this.wrap.blur(); return; }
@@ -620,81 +790,151 @@
     if (code === 'KeyQ') { w.manual.auto = !w.manual.auto; if (!w.manual.auto) w.manual.gear = w.rigs[this.focus].gear || 1; this.o.onGear(); }
     if (code === 'KeyR') this.backToRoad();
     if (code === 'KeyG') this.lineUp();
+    if (code === 'KeyL') this.setLow(!w.manual.low);
+    if (code === 'KeyX') this.setLock(!w.manual.lock);
   };
 
-  /** Hands-off steering: keeps to the right-hand lane of the loop road and slows for the bends. */
+  /** Hands-off steering: keeps to the right-hand lane of the loop road and slows for the bends.
+   *  When it takes over from you it only does so if the truck is on the road and pointing along it,
+   *  and then it eases across to its lane over a few seconds. Anywhere else nobody is driving: it
+   *  straightens the wheel, lifts off and brakes gently to a stop. */
   DriveView.prototype.autopilot = function (v) {
     const tr = this.tr, p = this.p, ap = this.ap, tmp = this.tmp, q = tr.nearest(p.x, p.z, 64, this.q);
-    if (!(q.d < 60)) { ap.delta = 0; ap.brake = v > 0.3 ? 0.5 : 0; ap.cut = 1; ap.lost = true; return; }
-    ap.lost = false;
-    const dir = Math.cos(p.psi - q.psi) >= 0 ? 1 : -1;
-    const lane = lerp(2.0, 4.9, clamp((q.hw - 4) / 2.5, 0, 1)), Ld = clamp(5 + 0.6 * v, 7, 45);
-    tr.posAt(q.s + dir * Ld, lane * dir, tmp);
+    ap.lost = !(q.d < 60);
+    const dir = !ap.lost && Math.cos(p.psi - q.psi) < 0 ? -1 : 1;
+    const lane = ap.lost ? 0 : lerp(2.0, 4.9, clamp((q.hw - 4) / 2.5, 0, 1)), Ld = clamp(5 + 0.6 * v, 7, 45);
+    if (this.apNew && !ap.lost) {
+      this.apNew = false;
+      const head = Math.abs(wrapPi(p.psi - q.psi - (dir < 0 ? Math.PI : 0)));
+      ap.none = !(q.d < q.hw + 3 && head < 0.5);
+      this.apOff = ap.none ? 0 : -q.lat * dir - lane;            // how far to the right of its lane the truck is now
+    }
+    if (ap.lost || ap.none) { ap.delta = 0; ap.brake = Math.abs(v) > 0.3 ? 0.35 : 0; ap.cut = 1; return; }
+    this.apOff *= Math.exp(-0.05 / 2.5);
+    tr.posAt(q.s + dir * Ld, (lane + this.apOff) * dir, tmp);
     const dx = tmp.x - p.x, dz = tmp.z - p.z, s = Math.sin(p.psi), c = Math.cos(p.psi);
     const fwd = dx * s + dz * c, left = dx * c - dz * s;
-    ap.delta = clamp(Math.atan(2 * WB * Math.sin(Math.atan2(left, fwd)) / Math.max(Math.hypot(fwd, left), 3)), -0.5, 0.5);
+    // the lock that would roll the truck round to that point, and more of it with speed, since it runs wide
+    ap.delta = clamp(Math.atan(2 * WB * Math.sin(Math.atan2(left, fwd)) / Math.max(Math.hypot(fwd, left), 3)) * (1 + (this.wet ? 0.0062 : 0.0040) * v * v / WB), -0.44, 0.44);
     let allow = Infinity;
     for (let d = 0, reach = v * v / 5 + 30; d <= reach; d += 12) {
       tr.posAt(q.s + dir * d, 0, tmp);
-      const vc2 = 3.4 / Math.max(Math.abs(tmp.k), 1e-4), a = Math.sqrt(vc2 + 2 * 2.5 * d);
+      const vc2 = (this.wet ? 2.3 : 3.4) / Math.max(Math.abs(tmp.k), 1e-4), a = Math.sqrt(vc2 + 2 * (this.wet ? 1.8 : 2.5) * d);
       if (a < allow) allow = a;
     }
     ap.cut = clamp((v - (allow - 2)) / 1.5, 0, 1); ap.brake = clamp((v - allow) / 3, 0, 1);
   };
 
-  /** One physics step of Free drive: move the truck in focus, then tell the model what road it is on. */
+  /** One physics step of Free drive: work the controls, let the chassis model move the truck in focus,
+   *  and leave the engine model the grade, the rolling resistance and the tyre limits of its ground. */
   DriveView.prototype.tick = function (dt) {
     const w = this.world;
     if (w.scenarioName !== 'free') return;
-    const tr = this.tr, p = this.p, k = this.keys, man = w.manual;
-    const rig = w.rigs[this.focus], other = w.rigs[this.focus === 'mech' ? 'digi' : 'mech'], v = rig.v;
-    let deltaT, brakeT, cut = 0, rate;
+    const tr = this.tr, p = this.p, k = this.keys, man = w.manual, ch = this.ch, env = w.cfg.env;
+    const rig = w.rigs[this.focus], other = w.rigs[this.focus === 'mech' ? 'digi' : 'mech'], v = rig.v, speed = Math.abs(v);
+    const slipV = Math.abs(rig.vw - v);
+    let deltaT, brakeT, cut = 0, rate, goKey = false;
+    if (this.active !== this.wasActive) {
+      if (this.active) { if (this.handP === null) this.cruiseP = man.pedal; this.ap.none = false; }   // you take the wheel
+      else {                                                           // you let go: the pedal goes back to where the autopilot had it
+        man.pedal = this.handP !== null ? this.handP : this.cruiseP; this.apT = 0; this.apNew = true;
+      }
+      this.wasActive = this.active;
+    }
     if (this.active) {
-      const lim = Math.min(0.5, Math.atan(WB * 6.0 / Math.max(v * v, 1)));      // full lock is 0.6 g at any speed
-      deltaT = ((k.KeyA ? 1 : 0) - (k.KeyD ? 1 : 0)) * lim; rate = Math.max(0.05, lim / 0.3);   // about a third of a second to full lock
-      man.pedal += clamp((k.KeyW ? 1 : 0) - man.pedal, -4 * dt, 2.5 * dt);
-      brakeT = k.KeyS ? 1 : 0;
-      if (k.KeyS && !k.KeyW && v < 0.25) this.rev = Math.min(2.6, this.rev + 2.2 * dt);   // hold S at a stop to back up
-      else this.rev = Math.max(0, this.rev - 8 * dt);
+      // The wheel winds on at a rate that reaches 0.5 g of cornering in about a third of a second,
+      // whatever the speed (the truck runs wide of its wheels' own circle as speed rises, UNDER rad of
+      // extra lock for every m/s2, and the rate allows for that). Keep holding and it keeps winding,
+      // past what the front tyres can use: about 12 degrees more than the corner needs at their limit.
+      // That is understeer: more lock, more squeal, and the truck runs wider. Letting go unwinds fast.
+      const v2 = Math.max(v * v, 1), wind = clamp(4.9 * (WB / v2 + UNDER) / 0.3, 0.05, ch.T.maxSteer / 0.3);
+      const dir = (k.KeyA ? 1 : 0) - (k.KeyD ? 1 : 0);
+      deltaT = dir * Math.min(ch.T.maxSteer, 7 * WB / v2 + 0.2);
+      rate = dir === 0 || dir * this.delta < 0 ? Math.max(wind, Math.abs(this.delta) / 0.2, 0.25) : wind;
+      // backing up: hold S at a stop. Then S is the pedal and W the brake, until W at a stop goes forward again.
+      if (!man.reverse) {
+        this.revT = k.KeyS && !k.KeyW && speed < 0.4 ? this.revT + dt : 0;
+        if (this.revT > 0.5) { man.reverse = true; this.hold = false; }
+      } else if (k.KeyW && !k.KeyS && speed < 0.4) { man.reverse = false; this.revT = 0; }
+      const go = man.reverse ? k.KeyS : k.KeyW, stop = man.reverse ? k.KeyW : k.KeyS;
+      if (k.KeyW || k.KeyS || k.Space || man.reverse) this.handP = null;    // any pedal key takes the pedal back
+      man.clutch = k.Shift ? 1 : 0;
+      if (k.Shift && go) this.dumped = true; else if (!go) this.dumped = false;
+      goKey = !!go || this.handP !== null;
+      let want = go ? (man.reverse ? (speed < 3 ? 0.45 : 0) : 1) : this.handP !== null ? this.handP : 0;   // backing up is done gently, to about 11 km/h
+      // On a climb a driver eases off when the wheels start to spin, or the truck digs in and stops.
+      // Letting the clutch up with the revs high (hold Shift, then let go) is taken as meaning it.
+      const up = ch.gradePct * (man.reverse ? -1 : 1);
+      if (go && !this.dumped && up > 8) want *= clamp(1 - (slipV - 0.7 - 0.15 * speed) / 1.6, 0.15, 1);
+      man.pedal += clamp(want - man.pedal, -4 * dt, 2.5 * dt);
+      brakeT = k.Space ? 1.25 : stop ? 0.68 : 0;               // in g: S is firm braking, Space is a stamp
     } else {
-      this.rev = 0; this.apT -= dt;
+      this.revT = 0; man.reverse = false; man.clutch = 0; this.dumped = false; this.apT -= dt;
       if (this.apT <= 0) { this.apT = 0.05; this.autopilot(v); }
-      deltaT = this.ap.delta; brakeT = this.ap.brake; cut = this.ap.cut; rate = 2.4;
+      // (in the rain it brakes more gently: firm braking locks the front wheels on wet tarmac, and then it cannot steer)
+      deltaT = this.ap.delta; brakeT = this.ap.brake * (this.wet ? 0.4 : 0.68); cut = this.ap.cut;
+      // it turns the wheel no faster than a driver would at that speed, so taking over never jerks the truck
+      rate = this.ap.none || this.ap.lost ? 0.5 : clamp(3 * 4.9 * (WB / Math.max(v * v, 1) + UNDER) / 0.3, 0.2, 2.4);
     }
     this.delta += clamp(deltaT - this.delta, -rate * dt, rate * dt);
-    this.brake += clamp(brakeT - this.brake, -6 * dt, 5 * dt);
-    const vv = this.rev > 0 ? -this.rev : v;
-    p.psi = wrapPi(p.psi + vv * Math.tan(this.delta) / WB * dt);
-    const s = Math.sin(p.psi), c = Math.cos(p.psi);
-    p.x += s * vv * dt; p.z += c * vv * dt;
-    this.latAcc = v * v * Math.tan(this.delta) / WB;
+    this.brake += clamp(brakeT - this.brake, -8 * dt, (brakeT > 1 ? 9 : 3.4) * dt);
+    // hand brake: once stopped on the brake the truck stays put until the pedal has taken up the drive
+    const pedalOn = this.active ? goKey : man.pedal * (1 - cut) > 0.05;
+    if (speed < 0.3 && this.brake > 0.3 && brakeT > 0 && !pedalOn) { this.hold = true; this.holdT = 0; }
+    else if (this.hold && pedalOn) {
+      this.holdT += dt;
+      const need = (w.cfg.vehicle.massKg + env.trailerKg) * 9.81 * Math.sin(Math.atan(Math.abs(ch.gradePct) / 100));
+      if (this.holdT > 0.6 || (rig.fTyre || 0) * (man.reverse ? -1 : 1) > need) this.hold = false;
+    }
+    const brakeUse = Math.max(this.brake, this.hold ? 0.5 : 0);
+    w.brake = brakeUse > 0.05 ? 1 : 0; man.cut = cut; env.wet = this.wet ? 1 : 0;
+
+    ch.couple(w, rig, dt, this.delta, brakeUse, this.sample);
+
     // the edge of the map and the buildings stop the truck
     const B = tr.B, m = 1.3;
-    if (p.x < B.x0 + 40 || p.x > B.x1 - 40 || p.z < B.z0 + 40 || p.z > B.z1 - 40) {
-      p.x = clamp(p.x, B.x0 + 40, B.x1 - 40); p.z = clamp(p.z, B.z0 + 40, B.z1 - 40);
-      rig.v = Math.min(rig.v, 0.5); other.v = Math.min(other.v, 0.5);
+    const halt = (lim) => {
+      [rig, other].forEach((r) => { r.v = clamp(r.v, -lim, lim); r.vw = r.v; r.spin = false; });
+      ch.vlat = 0; ch.r *= 0.5;
+    };
+    if (ch.x < B.x0 + 40 || ch.x > B.x1 - 40 || ch.z < B.z0 + 40 || ch.z > B.z1 - 40) {
+      ch.x = clamp(ch.x, B.x0 + 40, B.x1 - 40); ch.z = clamp(ch.z, B.z0 + 40, B.z1 - 40); halt(0.5);
     }
-    const blk = tr.blockAt(p.x, p.z);
+    const blk = tr.blockAt(ch.x, ch.z);
     if (blk) {
       for (let i = 0; i < blk.list.length; i++) {
         const b = blk.list[i];
-        if (p.x > b.x0 - m && p.x < b.x1 + m && p.z > b.z0 - m && p.z < b.z1 + m) {
-          const dl = p.x - (b.x0 - m), dr = b.x1 + m - p.x, dn = p.z - (b.z0 - m), dd = b.z1 + m - p.z, mn = Math.min(dl, dr, dn, dd);
-          if (mn === dl) p.x = b.x0 - m; else if (mn === dr) p.x = b.x1 + m; else if (mn === dn) p.z = b.z0 - m; else p.z = b.z1 + m;
-          rig.v = Math.min(rig.v, 0.6); other.v = Math.min(other.v, 0.6); this.rev = 0;
+        if (ch.x > b.x0 - m && ch.x < b.x1 + m && ch.z > b.z0 - m && ch.z < b.z1 + m) {
+          const dl = ch.x - (b.x0 - m), dr = b.x1 + m - ch.x, dn = ch.z - (b.z0 - m), dd = b.z1 + m - ch.z, mn = Math.min(dl, dr, dn, dd);
+          if (mn === dl) ch.x = b.x0 - m; else if (mn === dr) ch.x = b.x1 + m; else if (mn === dn) ch.z = b.z0 - m; else ch.z = b.z1 + m;
+          halt(0.6);
           break;
         }
       }
     }
-    // the road under the wheels: grade along the way the truck points, surface, height
-    const yF = tr.ground(p.x + s * 1.3, p.z + c * 1.3), yB = tr.ground(p.x - s * 1.3, p.z - c * 1.3);
-    const yC = tr.ground(p.x, p.z), surf = tr.ground.surface;
-    this.grade += (clamp((yF - yB) / 2.6 * 100, -45, 45) - this.grade) * Math.min(1, dt / 0.15);
-    this.rough += ((surf === 2 ? 1 : 0) - this.rough) * Math.min(1, dt / 0.3);
-    const env = w.cfg.env;
-    env.grade = this.grade; env.crrAdd = 0.04 * this.rough + (yC < tr.WATER - 0.3 ? 0.6 : 0); env.altAdd = Math.max(0, yC);
-    w.brake = this.rev > 0 ? 1 : this.brake; man.cut = cut;
-    if (rig.dist - this.trailD >= 2) {
+    p.x = ch.x; p.z = ch.z; p.psi = ch.psi;
+    this.grade = ch.gradePct; this.latAcc = ch.latAcc;
+    const W4 = ch.wheel;
+    env.altAdd = Math.max(0, (W4[0].h + W4[1].h + W4[2].h + W4[3].h) / 4);
+
+    // what the tyres are doing, for the sound: shares of the truck's weight that are screeching on
+    // tarmac, churning loose ground or just rolling over it
+    let scr = 0, scb = 0, roll = 0, tot = 1, splash = 0;
+    for (let i = 0; i < 4; i++) {
+      const q = W4[i]; tot += q.N;
+      if (q.kind === 'tarmac') scr += q.N * clamp((q.slip - 0.4) / 5, 0, 1.3);
+      else { scb += q.N * clamp(q.slip / 5, 0, 1.4); roll += q.N * q.s.loose * clamp(Math.abs(q.vl) / 14, 0, 1.3); }
+      splash += 0.25 * clamp(q.depth / 0.3, 0, 1) * clamp(Math.abs(q.vl) / 6, 0, 1.2);
+    }
+    const sn = this.snd, kf = Math.min(1, dt / 0.04), tk = this.trucks[this.focus];
+    sn.screech += (scr / tot - sn.screech) * kf; sn.scrub += (scb / tot - sn.scrub) * kf; sn.roll += (roll / tot - sn.roll) * kf;
+    sn.splash += (splash - sn.splash) * kf; sn.kind = ch.surface; sn.wet = this.wet ? 1 : 0;
+    // driven wheels breaking loose hard on a grippy surface make the back axle tramp: a few hops
+    // while the wheels are far faster than the road, gone as soon as they have nearly caught up
+    const hop = scr / tot > 0.05 && slipV > 5 && speed < 7;
+    tk.tramp += ((hop ? 1 : 0) - tk.tramp) * Math.min(1, dt / (hop ? 0.04 : 0.12)); sn.hop = tk.tramp;
+
+    if (Math.abs(rig.dist - this.trailD) >= 2) {
       this.trailD = rig.dist; this.trail.push({ x: p.x, z: p.z, psi: p.psi, d: rig.dist });
       if (this.trail.length > 420) this.trail.shift();
     }
@@ -741,36 +981,67 @@
     return name === 'tow' ? m.ramp + 30 : name === 'pass' ? m.pass : m.highway;
   };
 
-  /** Puts a truck on the ground at (x, z) pointing along psi and works its suspension, wheels and lamps. */
-  DriveView.prototype.pose = function (tk, rig, x, z, psi, delta, latAcc, simDt, now, vSigned) {
-    const tr = this.tr, s = Math.sin(psi), c = Math.cos(psi), o = rig.out;
-    const yF = tr.ground(x + s * 1.18, z + c * 1.18), yB = tr.ground(x - s * 1.18, z - c * 1.18);
-    const yL = tr.ground(x + c * 0.75, z - s * 0.75), yR = tr.ground(x - c * 0.75, z + s * 0.75);
-    const offRoad = tr.ground.surface === 2;
-    tk.group.position.set(x, (yF + yB) / 2, z); tk.group.rotation.y = psi;
-    tk.slope.rotation.x = -Math.atan2(yF - yB, 2.36); tk.slope.rotation.z = Math.atan2(yL - yR, 1.5);
+  /** Puts a truck on the ground at (x, z) pointing along psi. The two axles follow the ground under
+   *  their own wheels, the body rides on them on its springs, and each wheel turns at its own speed.
+   *  wh is the chassis model's wheels for the truck you drive, null for the other one. */
+  DriveView.prototype.pose = function (tk, rig, x, z, psi, delta, latAcc, simDt, now, wh) {
+    const tr = this.tr, s = Math.sin(psi), c = Math.cos(psi), o = rig.out, h = tk.hw;
+    for (let i = 0; i < 4; i++) {
+      if (wh) h[i] = wh[i].h;
+      else { const lx = i < 2 ? 1.18 : -1.18, ly = i % 2 ? -0.745 : 0.745; h[i] = tr.ground(x + s * lx + c * ly, z + c * lx - s * ly); }
+    }
+    tr.ground(x, z); tk.kind = tr.ground.surface;
+    const yF = (h[0] + h[1]) / 2, yB = (h[2] + h[3]) / 2, y0 = (yF + yB) / 2;
+    const pitch = Math.atan2(yF - yB, WB), bank = Math.atan2((h[0] + h[2] - h[1] - h[3]) / 2, TRACK_W);
+    tk.group.position.set(x, y0, z); tk.group.rotation.y = psi;
+    tk.slope.rotation.x = -pitch; tk.slope.rotation.z = bank;
+    // each axle leans to the ground under its own two wheels, as far as the springs let it
+    tk.axles[0].rotation.z = clamp(Math.atan2(h[0] - h[1], TRACK_W) - bank, -0.2, 0.2);
+    tk.axles[1].rotation.z = clamp(Math.atan2(h[2] - h[3], TRACK_W) - bank, -0.2, 0.2);
+    tk.axles[1].position.y = WHEEL_R + 0.03 * tk.tramp * Math.sin(now * 0.001 * 2 * Math.PI * 8.5);
+    // The body on its springs chases the ground under the wheels: 1.4 Hz, lightly damped, so it floats
+    // over bumps the axles follow and nods when the ground changes under it.
+    if (tk.fresh || Math.abs(tk.by - y0) > 1.5 || simDt <= 0) {
+      if (tk.fresh || Math.abs(tk.by - y0) > 1.5) { tk.by = y0; tk.bp = pitch; tk.bb = bank; tk.byV = tk.bpV = tk.bbV = 0; }
+      tk.fresh = false;
+    } else {
+      const n = Math.min(12, Math.ceil(simDt / 0.008)), dts = simDt / n, w0 = 9.0, w2 = w0 * w0, z2 = 2 * 0.4 * w0;
+      const ry = (y0 - tk.py) / simDt, rp = (pitch - tk.pp) / simDt, rb = (bank - tk.pb) / simDt;
+      for (let i = 1; i <= n; i++) {
+        const f = i / n - 1;                                        // the ground moves evenly through the frame
+        tk.byV += (w2 * (y0 + ry * simDt * f - tk.by) + z2 * (ry - tk.byV)) * dts; tk.by += tk.byV * dts;
+        tk.bpV += (w2 * (pitch + rp * simDt * f - tk.bp) + z2 * (rp - tk.bpV)) * dts; tk.bp += tk.bpV * dts;
+        tk.bbV += (w2 * (bank + rb * simDt * f - tk.bb) + z2 * (rb - tk.bbV)) * dts; tk.bb += tk.bbV * dts;
+      }
+    }
+    tk.py = y0; tk.pp = pitch; tk.pb = bank;
+    const dy = clamp(tk.by - y0, -0.13, 0.13), dp = clamp(tk.bp - pitch, -0.09, 0.09), db = clamp(tk.bb - bank, -0.1, 0.1);
     const kq = simDt > 0 ? Math.min(1, simDt / 0.18) : 0;
     tk.pitch += (clamp((o.accel || 0) * 0.006, -0.05, 0.03) - tk.pitch) * kq;
-    tk.roll += (clamp(latAcc * 0.011, -0.085, 0.085) - tk.roll) * kq;
+    tk.roll += (clamp(latAcc * 0.015, -0.12, 0.12) - tk.roll) * kq;     // about 6 degrees of lean at the cornering limit
     // the engine rocks on its mounts at idle and shudders when it is lugged
     const rpm = o.rpm || 720, lug = clamp((1300 - rpm) / 450, 0, 1) * clamp(((o.pedal || 0) - 0.3) / 0.5, 0, 1) * (rig.gear > 1 ? 1 : 0.3);
     const ph = now * 0.001 * rpm / 60 * Math.PI * 2 * 2;             // second order: two firing pulses a turn
-    const shake = (0.0016 * clamp((1100 - rpm) / 400, 0.15, 1) + 0.008 * lug) * Math.sin(ph);
-    const bump = offRoad ? 0.02 * Math.sin(rig.dist * 1.9) * clamp(rig.v / 4, 0, 1) : 0;
-    tk.tilt.rotation.x = -tk.pitch + bump * 0.6; tk.tilt.rotation.z = tk.roll + shake * 1.5;
-    tk.tilt.position.y = shake * 2 + bump;
-    tk.spin += vSigned * simDt / WHEEL_R;
-    tk.wheels.forEach((wh) => { wh.rotation.x = tk.spin; });
+    const shake = (0.0016 * clamp((1100 - rpm) / 400, 0.15, 1) + 0.008 * lug) * Math.sin(ph) + 0.004 * tk.tramp * Math.sin(now * 0.0534);
+    // open grass and sand have no relief of their own in the land's mesh: a little wobble stands in for it
+    const soft = tk.kind === tr.SURF.GRASS || tk.kind === tr.SURF.SAND;
+    const bump = soft ? 0.02 * Math.sin(rig.dist * 1.9) * clamp(Math.abs(rig.v) / 4, 0, 1) : 0;
+    tk.tilt.rotation.x = -tk.pitch - dp + bump * 0.6; tk.tilt.rotation.z = tk.roll + db + shake * 1.5;
+    tk.tilt.position.y = shake * 2 + bump + dy;
+    for (let i = 0; i < 4; i++) {
+      tk.wspin[i] += (wh ? wh[i].vl + wh[i].spin : rig.vw) * simDt / WHEEL_R;
+      tk.wheels[i].rotation.x = tk.wspin[i];
+    }
     tk.pivots.forEach((pv) => { pv.rotation.y = delta; });
     tk.sw.rotation.z = -delta * 9;
     tk.tailMat.emissive.setHex(this.world.brake > 0.05 ? 0xff2a14 : 0x000000);
     tk.trailer.visible = this.world.cfg.env.trailerKg > 0;
     tk.group.updateMatrixWorld(true);
-    tk.lug = lug; tk.offRoad = offRoad;
-    return (yF + yB) / 2;
+    tk.lug = lug;
+    return y0;
   };
 
-  DriveView.prototype.smoke = function (tk, rig, psi, simDt) {
+  DriveView.prototype.smoke = function (tk, rig, psi, simDt, wh) {
     if (simDt <= 0) return;
     const o = rig.out, op = o.opacity || 0, s = Math.sin(psi), c = Math.cos(psi), pf = this.puffs;
     // Darker and denser than the opacity figure alone would give, so a puff reads against grey tarmac.
@@ -788,13 +1059,30 @@
           a0, 0.45, 1.6 + 1.2 * a0, 2.0 + 1.8 * a0, sh, sh, sh * 1.05);
       }
     } else tk.emit = 0;
-    if (tk.offRoad && rig.v > 3) {                     // dust from the rear wheels off the tarmac
-      tk.dust += Math.min(14, rig.v) * 0.9 * simDt;
-      while (tk.dust >= 1) {
-        tk.dust -= 1;
-        const side = Math.random() < 0.5 ? -0.745 : 0.745, e = this.v1.set(side, 0.2, -1.62);
-        tk.tilt.localToWorld(e);
-        pf.add(e.x, e.y, e.z, s * rig.v * 0.3, 0.6, c * rig.v * 0.3, 0.22, 0.6, 1.6, 1.5, 0.66, 0.6, 0.47);
+    // What the tyres throw up. On loose ground: dust in the dry, clods in the wet and in mud, and far
+    // more of it from a wheel that is slipping. On tarmac: smoke from a tyre that slides, spray in the rain.
+    const wet = this.wet, jit = () => Math.random() - 0.5;
+    for (let i = 0; i < 4; i++) {
+      const q = wh ? wh[i] : null;
+      if (q && q.lift) continue;
+      const kind = q ? q.kind : this.tr.KINDS[tk.kind], vl = q ? Math.abs(q.vl) : Math.abs(rig.v), slip = q ? q.slip : 0, d = DUST[kind];
+      let rate = 0, c0 = 0, c1 = 0, c2 = 0, a0 = 0, life = 1, lift = 0.6, size = 0.6;
+      if (d) {
+        rate = (wh || i > 1 ? 1 : 0) * (Math.min(14, vl) * (wet ? 0.08 : 0.3) + slip * 2.4);
+        c0 = d[0]; c1 = d[1]; c2 = d[2]; a0 = d[3] * (wet && kind !== 'mud' ? 0.6 : 1); life = d[4];
+        if (kind === 'mud' || wet) { lift = 2.2; size = 0.35; }
+      } else if (slip > 2.2 && !wet) { rate = Math.min(26, slip * 2); c0 = 0.88; c1 = 0.89; c2 = 0.92; a0 = 0.13; life = 1.7; size = 0.5; }
+      else if (wet && vl > 5) { rate = Math.min(16, vl * 0.45); c0 = 0.86; c1 = 0.9; c2 = 0.94; a0 = 0.1; life = 0.8; size = 0.5; }
+      if (q && q.depth > 0.04 && vl > 0.8) { rate += 10 * clamp(vl / 5, 0, 1.5); c0 = 0.9; c1 = 0.94; c2 = 0.97; a0 = 0.3; life = 0.6; lift = 2.4; size = 0.4; }
+      if (rate <= 0) { tk.wd[i] = 0; continue; }
+      tk.wd[i] += rate * simDt;
+      if (tk.wd[i] < 1) continue;
+      const e = this.v1.set(i % 2 ? -0.745 : 0.745, 0.12, (i < 2 ? 1.18 : -1.18) - 0.32); tk.slope.localToWorld(e);
+      const along = rig.v * 0.3 - (q ? clamp(q.spin, -9, 9) * 0.35 : 0);       // a spinning wheel throws it backwards
+      while (tk.wd[i] >= 1) {
+        tk.wd[i] -= 1;
+        pf.add(e.x + jit() * 0.2, e.y, e.z + jit() * 0.2, s * along + jit() * 0.6, lift * (0.5 + Math.random()), c * along + jit() * 0.6,
+          a0, size, 1.6, life, c0, c1, c2);
       }
     }
   };
@@ -813,6 +1101,11 @@
     this.mapXY = (x, z) => [W / 2 + x * k, Hh / 2 + (z - (tr.B.z0 + tr.B.z1) / 2) * k];
     const g = cv.getContext('2d'), sl = tr.city.slab, a = this.mapXY(sl.x0, sl.z0), b = this.mapXY(sl.x1, sl.z1);
     g.fillStyle = 'rgba(255,255,255,0.28)'; g.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+    const lk = this.mapXY(tr.LAKE.x, tr.LAKE.z);
+    g.fillStyle = 'rgba(96,160,214,0.75)'; g.beginPath(); g.arc(lk[0], lk[1], tr.LAKE.r * k, 0, 6.283); g.fill();
+    g.strokeStyle = '#e8b25a'; g.lineWidth = 1.6; g.setLineDash([4, 3]); g.beginPath();        // the off-road trail
+    for (let i = 0; i < tr.trail.N; i += 25) { const q = this.mapXY(tr.trail.X[i], tr.trail.Z[i]); if (i) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]); }
+    g.stroke(); g.setLineDash([]);
     g.strokeStyle = '#f2f5f8'; g.lineWidth = 2.2; g.lineJoin = 'round'; g.beginPath();
     for (let i = 0; i <= tr.N; i += 3) { const p = this.mapXY(tr.X[i % tr.N], tr.Z[i % tr.N]); if (i) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); }
     g.closePath(); g.stroke();
@@ -830,10 +1123,18 @@
     const rigF = w.rigs[fk], rigO = w.rigs[ok], tF = this.trucks[fk], tO = this.trucks[ok], p = this.p, tmp = this.tmp;
     let y;
     if (free) {
-      y = this.pose(tF, rigF, p.x, p.z, p.psi, this.delta, this.latAcc, simDt, now, this.rev > 0 ? -this.rev : rigF.v);
+      y = this.pose(tF, rigF, p.x, p.z, p.psi, this.delta, this.latAcc, simDt, now, this.ch.wheel);
       this.ghostOn = this.ghost(this.gp, simDt);
       tO.group.visible = this.ghostOn;
-      if (this.ghostOn) this.pose(tO, rigO, this.gp.x, this.gp.z, this.gp.psi, this.delta, this.latAcc, simDt, now, rigO.v);
+      if (this.ghostOn) this.pose(tO, rigO, this.gp.x, this.gp.z, this.gp.psi, this.delta, this.latAcc, simDt, now, null);
+      // black lines on the tarmac from a tyre that slides
+      for (let i = 0; i < 4; i++) {
+        const q = this.ch.wheel[i], on = simDt > 0 && q.kind === 'tarmac' && q.slip > 1.3 && !q.lift && !this.wet, last = tF.mk[i];
+        if (!on) { tF.mk[i] = null; continue; }
+        const pt = { x: q.wx, y: q.h + 0.04, z: q.wz };
+        if (!last) tF.mk[i] = pt;
+        else if (Math.hypot(pt.x - last.x, pt.z - last.z) > 0.3) { this.marks.add(last, pt, 0.24); tF.mk[i] = pt; }
+      }
     } else {
       const s0 = this.stageStart(w.scenarioName);
       [ok, fk].forEach((kind) => {
@@ -842,14 +1143,15 @@
         const f = clamp((tmp.hw - 4) / 2.5, 0, 1), right = kind === 'mech' ? lerp(-2.0, 1.7, f) : lerp(2.0, 4.9, f);
         const x = tmp.x - Math.cos(tmp.psi) * right, z = tmp.z + Math.sin(tmp.psi) * right, d = Math.atan(WB * tmp.k);
         this.trucks[kind].group.visible = true;
-        y = this.pose(this.trucks[kind], rig, x, z, tmp.psi, d, rig.v * rig.v * tmp.k, simDt, now, rig.v);
+        y = this.pose(this.trucks[kind], rig, x, z, tmp.psi, d, rig.v * rig.v * tmp.k, simDt, now, null);
         if (kind === fk) { p.x = x; p.z = z; p.psi = tmp.psi; this.grade = (tr.E[(Math.round((s0 + rig.dist) / tr.ds) + 1) % tr.N] - tr.E[Math.round((s0 + rig.dist) / tr.ds) % tr.N]) / tr.ds * 100; }
       });
       this.ghostOn = true; this.delta = 0;
     }
     p.y = y;
-    this.smoke(tF, rigF, tF.group.rotation.y, simDt);
-    if (tO.group.visible) this.smoke(tO, rigO, tO.group.rotation.y, simDt);
+    this.smoke(tF, rigF, tF.group.rotation.y, simDt, free ? this.ch.wheel : null);
+    if (tO.group.visible) this.smoke(tO, rigO, tO.group.rotation.y, simDt, null);
+    if (this.noteT > 0) this.noteT -= dtReal;
     this.puffs.update(simDt);
 
     // camera: cabin, bonnet, or behind the tailpipe. Each keeps its own drag (look or orbit) and zoom.
@@ -881,6 +1183,7 @@
     if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
     this.snap = false;
     this.sky.position.copy(cam.position);
+    if (this.wet) this.rain.update(cam.position, running ? dtReal : 0, Math.sin(p.psi) * rigF.v, Math.cos(p.psi) * rigF.v);
     this.puffs.mat.uniforms.uScale.value = this.renderer.domElement.height / (2 * Math.tan(cam.fov * Math.PI / 360));
     this.renderer.render(this.scene, cam);
 
@@ -897,24 +1200,37 @@
     el.who.textContent = NAME[this.focus]; el.sw.className = 'sw sw-' + this.focus;
     const gap = this.gap();
     el.gap.textContent = Math.abs(gap) < 1 ? NAME[other] + ' alongside' : NAME[other] + ' ' + Math.abs(gap).toFixed(0) + ' m ' + (gap > 0 ? 'ahead' : 'behind');
-    el.speed.textContent = this.rev > 0 ? 'R' : kmh.toFixed(0); el.mph.textContent = (kmh * 0.6214).toFixed(0) + ' mph';
+    el.speed.textContent = Math.abs(kmh).toFixed(0); el.mph.textContent = Math.abs(kmh * 0.6214).toFixed(0) + ' mph';
     el.rpm.textContent = (Math.round((o.rpm || 0) / 10) * 10).toFixed(0);
     el.rpmbar.style.width = clamp(((o.rpm || 0) - 500) / 3900 * 100, 0, 100).toFixed(1) + '%';
     el.rpmbar.style.background = o.rpm > 4000 ? '#f0766c' : o.rpm < 1250 && (o.pedal || 0) > 0.5 ? '#e0a23a' : '#f2f5f8';
-    el.gear.textContent = rig.gear ? String(rig.gear) : 'N';
+    el.gear.textContent = rig.gear < 0 ? 'R' : rig.gear ? (w.manual.low ? 'L' : '') + rig.gear : 'N';
     el.gearmode.textContent = free ? (w.manual.auto ? 'auto' : 'manual') : 'gear';
+    el.drive.textContent = free ? (w.manual.low ? 'low range' : 'high range') + (w.manual.lock ? ', diff locked' : '') + (this.hold ? ', hand brake' : '')
+      + (this.handP !== null ? ', pedal held at ' + Math.round(this.handP * 100) + ' %' : '') : '';
     el.grade.textContent = (this.grade >= 0.05 ? '+' : '') + this.grade.toFixed(Math.abs(this.grade) < 9.95 ? 1 : 0);
-    el.elev.textContent = Math.max(0, this.p.y || 0).toFixed(0) + ' m up';
-    let flag = '';
-    if (tk.lug > 0.35) flag = 'LUGGING: change down';
+    const ch = this.ch, ground = free ? CM.SURFACES[ch.surface].label + (this.wet ? ', wet' : '') : '';
+    el.elev.textContent = (ground ? ground + ' · ' : '') + Math.max(0, this.p.y || 0).toFixed(0) + ' m up';
+    const slipV = Math.abs(rig.vw - rig.v), locked = free ? ch.wheel.filter((q) => q.lock).length : 0, loose = free && CM.SURFACES[ch.surface].loose > 0.3;
+    let flag = '', note = false;
+    if (o.overRev) flag = 'OVER-REV: brake, or a higher gear';
+    else if (free && rig.baulk > 0) flag = 'TOO FAST FOR THAT GEAR';
+    else if (tk.lug > 0.35) flag = 'LUGGING: change down';
+    else if (locked >= 2 && Math.abs(rig.v) > 1) flag = 'WHEELS LOCKED';
+    else if (free && slipV > 1.5) flag = loose && !w.manual.lock ? 'WHEELSPIN: X locks the centre diff' : 'WHEELSPIN';
+    else if (free && ch.slipMax > 2.5 && Math.abs(rig.v) > 3) {
+      const fr = Math.max(ch.wheel[0].slip, ch.wheel[1].slip), re = Math.max(ch.wheel[2].slip, ch.wheel[3].slip);
+      flag = fr > re + 0.8 ? 'UNDERSTEER: front tyres sliding' : re > fr + 0.8 ? 'TAIL OUT' : 'SLIDING';
+    }
     else if ((o.opacity || 0) > 15) flag = 'SMOKE ' + o.opacity.toFixed(0) + ' %';
-    else if (free && tk.offRoad && rig.v > 1) flag = 'OFF ROAD';
+    else if (free && ch.depth > 0.05) { flag = 'WADING ' + (ch.depth * 100).toFixed(0) + ' cm'; note = true; }
     el.flag.hidden = !flag; el.flag.textContent = flag;
-    el.flag.dataset.kind = flag.charAt(0) === 'O' ? 'note' : 'warn';
+    el.flag.dataset.kind = note ? 'note' : 'warn';
     let msg = '';
-    if (!free) msg = this.active ? 'Scripted run. Press W to take the wheel here.' : running ? '' : 'Runs play here. Click, then W to take the wheel.';
+    if (this.noteT > 0) msg = this.note;
+    else if (!free) msg = this.active ? 'Scripted run. Press W to take the wheel here.' : running ? '' : 'Runs play here. Click, then W to take the wheel.';
     else if (!running) msg = 'Paused. Press W, or Run.';
-    else if (!this.active) msg = this.ap.lost ? 'The autopilot only knows the loop road. Click to drive.' : 'Autopilot is steering. Click to drive: W A S D.';
+    else if (!this.active) msg = this.ap.lost || this.ap.none ? 'No one is driving here (the autopilot only knows the loop road), so the truck is stopping. Click the view to drive.' : 'Autopilot is steering. Click to drive: W A S D.';
     el.msg.textContent = msg;
     // map
     const g = el.map.getContext('2d');

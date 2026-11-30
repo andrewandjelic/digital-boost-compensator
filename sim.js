@@ -58,12 +58,22 @@
   /** Friction + pumping + accessories as a mean effective pressure, Pa. */
   function fmep(rpm) {
     const n = rpm / 1000;
-    return (0.85 + 0.30 * n + 0.02 * n * n) * 1e5;
+    // Past the governed speed (only gravity or a wrong gear can drive it there) the losses climb
+    // steeply: valves starting to float, the pump and the fan. ASSUMED shape; it has no effect below 4800.
+    const over = rpm > 4800 ? 3.0 * Math.pow((rpm - 4800) / 700, 2) : 0;
+    return (0.85 + 0.30 * n + 0.02 * n * n + over) * 1e5;
+  }
+  /** How much richer a mixture acts, for smoke, when the engine turns slowly. */
+  function lugPenalty(rpm, k) {
+    const deep = clamp((1200 - rpm) / 500, 0, 1);
+    return k * (clamp((1500 - rpm) / 700, 0, 1) + 3.2 * deep * deep);
   }
   /** Filter smoke number estimate from lambda (0 clean .. 5+ black). */
   function smokeFSN(lambda, rpm) {
-    // mixing is poorer at low speed, so the same lambda smokes more when lugging
-    const lam = lambda - 0.10 * clamp((1500 - rpm) / 700, 0, 1);
+    // Mixing is poorer at low speed, so the same lambda smokes more when lugging. Below about 1200 rpm
+    // it gets much worse: the pump's injection pressure falls with its speed and the spray goes coarse.
+    // (ASSUMED shape, set from Andrew's account: lug it hard at low revs and it pours smoke.)
+    const lam = lambda - lugPenalty(rpm, 0.10);
     return clamp(5 * Math.exp(-(lam - 1.0) / 0.14), 0, 8);
   }
   const opacityFromFSN = (fsn) => 100 * (1 - Math.exp(-0.115 * Math.pow(fsn, 1.6)));
@@ -133,11 +143,14 @@
 
   // ---------- default set-ups ----------
   const DEFAULTS = {
-    // crrAdd (extra rolling resistance off the tarmac) and altAdd (height climbed) come from the drive view
-    env: { altitude: 0, seaLevelC: 20, grade: 0, trailerKg: 0, headwind: 0, crrAdd: 0, altAdd: 0 },
+    // crrAdd (extra rolling resistance off the tarmac) and altAdd (height climbed) come from the drive view.
+    // So does trac: what the tyres can take right now (chassis.js). Without it the tyres never slip.
+    env: { altitude: 0, seaLevelC: 20, grade: 0, trailerKg: 0, headwind: 0, crrAdd: 0, altAdd: 0, wet: 0, trac: null },
     vehicle: {
-      massKg: 1850, cdA: 1.85, crr: 0.017, wheelR: 0.385, driveEff: 0.87,
-      gears: [3.321, 2.132, 1.397, 1.0, 0.77], transfer: 1.411, axle: 3.54,
+      trim: 'factory', massKg: 1850, cdA: 1.85, crr: 0.017, crrV: 0, wheelR: 0.385, driveEff: 0.87,
+      // Defender R380 five-speed (the diesel box: 3.692 first; 3.321 is the V8 / Discovery first gear),
+      // LT230 transfer box (1.410 high, 3.320 low) and 3.54 axles
+      gears: [3.692, 2.132, 1.397, 1.0, 0.77], reverse: 3.429, transfer: 1.410, transferLow: 3.320, axle: 3.54,
     },
     engine: {
       intercoolerEff: 0.72,   // Allisport full-width core
@@ -181,6 +194,21 @@
     // actuator takes actLag seconds to catch it, up to overshoot x the setting).
     vnt: { label: 'Turbo Technics VNT', C: 0.0128, flowHalf: 2050, limit: 1.25, lag: 0.7, overshoot: 1.22, actLag: 0.3 },
   };
+  // The truck's body and tyres. Factory is what the published figures belong to. Dressed is Andrew's:
+  // his wind-tunnel study (corrected for blockage) gave Cd 0.66 bare and 0.75 with the snorkel, A-bar,
+  // light bar and roof gear, on 2.8 m2. ASSUMED: 80 kg of fittings, and all-terrain tyres that roll
+  // harder, more so with speed (crr x (1 + crrV x (v / 36 m/s)^2)).
+  const TRIMS = {
+    factory: { label: 'Factory', massKg: 1850, cdA: 1.85, crr: 0.017, crrV: 0 },
+    dressed: { label: 'As driven', massKg: 1930, cdA: 2.10, crr: 0.020, crrV: 0.35 },
+  };
+  // N m the clutch passes while it slips after being dumped (ASSUMED: about 1.5 x the engine's best).
+  // Enough to break the tyres loose in first gear, not in second: there the truck lurches and bogs.
+  const CLUTCH_T = 440;
+  // Everything that turns with the crankshaft, kg m2. ASSUMED from the parts: a 14.5 kg flywheel (0.23),
+  // the clutch cover (0.08), crankshaft and damper (0.06), and the alternator, fan and pumps through
+  // their belts (0.03). It was 0.28 until Andrew found the engine revved too quickly (2026-11-29).
+  const ENGINE_I = 0.40;
   const MECH_PRESETS = {
     // Factory: the pin about 100 deg from maximum, as Petersen found his untouched 300Tdi pump.
     stock: { label: 'Factory', qBase: 34.9, pinRot: 100, starTurns: 0, restStop: 0 },
@@ -215,7 +243,7 @@
       const air = volEff(s.rpm) * K.Vcyl * (s.map * 1e5) / (K.R * s.iatK) * 1e6; // mg
       this.airEst = air;
       // 2. smoke limit: never go richer than lambdaMin (more margin when lugging)
-      let lamMin = c.lambdaMin + c.lowRpmMargin * clamp((1500 - s.rpm) / 700, 0, 1);
+      let lamMin = c.lambdaMin + lugPenalty(s.rpm, c.lowRpmMargin);
       // 2a. spool assist: a fast stab on the pedal while the turbo is still asleep buys a short,
       //     richer burst to get exhaust energy into the turbine, then the clean floor returns
       this.pedalSlow += (s.pedal - this.pedalSlow) * Math.min(1, dt / 0.35);
@@ -269,6 +297,9 @@
     reset(gear, speedMs) {
       const atm = atmosphere(this.world.cfg.env.altitude, this.world.cfg.env.seaLevelC);
       this.gear = gear; this.v = speedMs; this.rpm = 760; this.dist = 0;
+      // wheel speed at the tyre tread (differs from v only while the tyres spin or drag), and the clutch
+      this.vw = speedMs; this.spin = false; this.spinDir = 0; this.fTyre = 0;
+      this.dump = false; this.dumpT = 0; this.wasKey = false; this.declutch = false; this.baulk = 0; this.upT = 0;
       this.boost = 0; this.z = 0; this.zStepAcc = 0; this.vaneCap = 9; this.shiftT = 0; this.nextGear = 0; this.slipRpm = 720;
       this.egtGas = 180; this.egtProbe = 180;
       this.lamSens = 6; this.lamDelay = [];
@@ -281,12 +312,14 @@
       }
       if (gear > 0) this.rpm = Math.max(760, this.rpmFromSpeed());
     }
+    /** Engine turns per wheel turn: gear (-1 is reverse) x transfer box (high or low range) x axle. */
     ratio() {
-      const v = this.world.cfg.vehicle;
-      return this.gear > 0 ? v.gears[this.gear - 1] * v.transfer * v.axle : 0;
+      const v = this.world.cfg.vehicle, g = this.gear;
+      if (!g) return 0;
+      return (g < 0 ? v.reverse : v.gears[g - 1]) * (this.world.manual.low ? v.transferLow : v.transfer) * v.axle;
     }
     rpmFromSpeed() {
-      return (this.v / this.world.cfg.vehicle.wheelR) * this.ratio() * 60 / (2 * Math.PI);
+      return (Math.abs(this.vw) / this.world.cfg.vehicle.wheelR) * this.ratio() * 60 / (2 * Math.PI);
     }
 
     step(pedal, dt, fixedRpm) {
@@ -378,17 +411,20 @@
       const opacity = opacityFromFSN(fsn);
 
       // ---- vehicle ----
-      if (!fixedRpm) {
+      if (!fixedRpm && env.trac) this.stepTraction(pedal, torque, dt, atm, env.trac);
+      else if (!fixedRpm) {
         if (this.gear > 0) {
           const ratio = this.ratio();
           const mass = veh.massKg + env.trailerKg;
-          const fDrive = torque * ratio * veh.driveEff / veh.wheelR;
+          // on the overrun the wheels turn the engine, so the driveline's losses add to the braking
+          const fDrive = torque >= 0 ? torque * ratio * veh.driveEff / veh.wheelR : torque * ratio / (veh.driveEff * veh.wheelR);
           const air = this.v + env.headwind;
           const rho = 1.2 * (atm.p / 1.01325) * (293 / atm.T);
           const slope = Math.atan(env.grade / 100);
-          const fRes = mass * 9.81 * ((veh.crr + (env.crrAdd || 0)) * Math.cos(slope) + Math.sin(slope))
+          const crr = (veh.crr + (env.crrAdd || 0)) * (1 + (veh.crrV || 0) * Math.pow(this.v / 36, 2));
+          const fRes = mass * 9.81 * (crr * Math.cos(slope) + Math.sin(slope))
             + 0.5 * rho * veh.cdA * air * Math.abs(air);
-          const inertia = 1 + 0.04 + 0.0010 * ratio * ratio * (1850 / mass);
+          const inertia = 1 + 0.04 + ENGINE_I * ratio * ratio / (veh.wheelR * veh.wheelR * mass);
           const brake = this.world.brake * mass * 6;
           let a = (fDrive - fRes - brake) / (mass * inertia);
           this.v = Math.max(0, this.v + a * dt);
@@ -397,11 +433,13 @@
           // in the other gears the clutch only slips enough to stop a stall.
           const slipTo = this.gear === 1 ? 720 + 1100 * pedal : 720;
           this.slipRpm += clamp(slipTo - this.slipRpm, -4000 * dt, 3000 * dt);
+          this.vw = this.v;
           this.rpm = Math.max(this.rpmFromSpeed(), this.slipRpm);
         } else {
-          this.rpm = clamp(this.rpm + (torque / 0.28) * dt * 30 / Math.PI, 300, 5200);
+          this.rpm = clamp(this.rpm + (torque / ENGINE_I) * dt * 30 / Math.PI, 300, 5200);
           const mass = veh.massKg + env.trailerKg;
           this.v = Math.max(0, this.v - (veh.crr * 9.81 + 0.5 * 1.2 * veh.cdA * this.v * this.v / mass) * dt);
+          this.vw = this.v;
           this.accel = 0;
         }
         this.dist += this.v * dt;
@@ -425,6 +463,7 @@
       o.fuelLph = fuelRate * 3.6 / K.rhoFuel / 1000;
       o.bsfc = powerKw > 1 ? (fuelRate * 3.6) / powerKw : 0;  // g/kWh
       o.accel = this.accel || 0; o.pr = PR; o.assist = 0;
+      o.wheelKmh = this.vw * 3.6; o.overRev = rpm > 4750; o.low = !!this.world.manual.low;
       if (this.ctrl) {
         o.zCmd = this.ctrl.zCmd; o.qLimit = this.ctrl.qLimit; o.limiter = this.ctrl.limiter;
         o.trim = this.ctrl.trim; o.derate = this.ctrl.derate; o.airEst = this.ctrl.airEst; o.assist = this.ctrl.assist;
@@ -432,6 +471,80 @@
         o.zCmd = this.z; o.qLimit = qStop; o.limiter = 'boost'; o.trim = 1; o.derate = 0; o.airEst = airMg;
       }
       return o;
+    }
+
+    /** Free drive on the drive view's land. Speed is signed (reverse is gear -1), there is a clutch, and
+     *  the tyres can spin or drag. The chassis model (chassis.js) says each step what they can take:
+     *  tr.cap before they break loose, tr.slide while they slip, tr.brake from the wheel brakes (always
+     *  against the motion) and tr.fx from cornering. Engine speed follows the wheels, not the road. */
+    stepTraction(pedal, torque, dt, atm, tr) {
+      const w = this.world, veh = w.cfg.vehicle, env = w.cfg.env, man = w.manual;
+      const ratio = this.ratio(), dir = this.gear < 0 ? -1 : 1, R = veh.wheelR;
+      const mass = veh.massKg + env.trailerKg;
+      const rho = 1.2 * (atm.p / 1.01325) * (293 / atm.T), air = this.v + env.headwind;
+      const slope = Math.atan(env.grade / 100);
+      const crr = (veh.crr + (env.crrAdd || 0)) * (1 + (veh.crrV || 0) * Math.pow(this.v / 36, 2));
+      const fFree = -mass * 9.81 * Math.sin(slope) - 0.5 * rho * veh.cdA * air * Math.abs(air) + (tr.fx || 0);
+      const fDrag = mass * 9.81 * crr * Math.cos(slope) + (tr.brake || 0);
+      const mW = 0.04 * mass;                                              // wheels and shafts, as mass at the tread
+      const kin = Math.max(0, dir * this.vw) * ratio * 30 / (Math.PI * R); // the engine speed the wheels ask for
+      // Braking with the pedal up, the driver puts the clutch down as the revs come near idle, as anyone
+      // does. Without that the idle governor fights the brakes, and in low first it wins: the engine
+      // pushes the truck on through its own brakes. The clutch comes up again with the pedal.
+      if (w.brake > 0.3 && pedal < 0.03 && (kin < 850 || Math.abs(this.v) < 0.6)) this.declutch = true;
+      else if (pedal > 0.03) this.declutch = false;
+      const key = man.clutch > 0.5 && this.gear !== 0;
+      let fD = 0, mE = 0;                                                  // drive at the tread, and the engine's inertia there
+      if (this.gear === 0 || key || this.declutch) {
+        this.rpm = clamp(this.rpm + (torque / ENGINE_I) * dt * 30 / Math.PI, 300, 5200);
+        this.slipRpm = this.rpm; this.wasKey = key; this.dump = false;
+      } else {
+        if (this.wasKey) { this.wasKey = false; this.dump = Math.abs(this.rpm - kin) > 150; this.dumpT = 0; }
+        if (this.dump) {
+          // The clutch pedal came up with the engine and the wheels at different speeds: the clutch drags
+          // them together with all the torque it can carry, and the flywheel pays for it.
+          this.dumpT += dt;
+          const d0 = this.rpm - kin, Tc = CLUTCH_T * Math.min(1, this.dumpT / 0.05) * Math.sign(d0);
+          this.rpm = clamp(this.rpm + ((torque - Tc) / ENGINE_I) * dt * 30 / Math.PI, 300, 5200);
+          fD = dir * Tc * ratio * veh.driveEff / R;
+          this.slipRpm = this.rpm;
+          if ((this.rpm - kin) * d0 <= 0 || Math.abs(this.rpm - kin) < 40) this.dump = false;
+        } else {
+          // Engaged. Below 660 rpm the clutch slips rather than stall; between there and 733 the idle
+          // spring adds fuel as the revs sag, so the truck pulls away and crawls with the pedal up.
+          // (The launch revs only come up past a tenth of the pedal. Below that the engine is left to
+          // sag on to its idle spring, so a little pedal never gives less pull than none: it crawls.)
+          const slipTo = Math.abs(this.gear) === 1 ? 660 + 1160 * clamp((pedal - 0.1) / 0.9, 0, 1) : 660;
+          this.slipRpm += clamp(slipTo - this.slipRpm, -4000 * dt, 3000 * dt);
+          this.rpm = Math.max(kin, this.slipRpm);
+          fD = dir * (torque >= 0 ? torque * ratio * veh.driveEff / R : torque * ratio / (veh.driveEff * R));
+          mE = ENGINE_I * ratio * ratio / (R * R);
+        }
+      }
+      const mRot = mW + mE, v0 = this.v;
+      let Ft, vNew;
+      if (!this.spin) {
+        const a = (fD + fFree) / (mass + mRot);
+        Ft = fD - mRot * a;                                                // what the tyres must carry to keep rolling
+        if (Math.abs(Ft) > tr.cap) { this.spin = true; this.spinDir = Math.sign(Ft); }
+      }
+      if (this.spin) {
+        const rel = this.vw - v0, sd = Math.abs(rel) > 0.03 ? Math.sign(rel) : this.spinDir;
+        Ft = sd * tr.slide;
+        this.vw += (fD - Ft) / mRot * dt;
+        vNew = v0 + (Ft + fFree) / mass * dt;
+        const dv = fDrag / mass * dt;
+        vNew = Math.abs(vNew) <= dv ? 0 : vNew - Math.sign(vNew) * dv;
+        if ((this.vw - vNew) * sd <= 0) { this.vw = vNew; this.spin = false; }   // the tread has met the road again
+      } else {
+        vNew = v0 + (fD + fFree) / (mass + mRot) * dt;
+        const dv = fDrag / (mass + mRot) * dt;
+        vNew = Math.abs(vNew) <= dv ? 0 : vNew - Math.sign(vNew) * dv;
+        this.vw = vNew;
+      }
+      this.accel = (vNew - v0) / dt; this.v = vNew; this.fTyre = Ft;
+      this.dist += this.v * dt;
+      if (this.baulk > 0) this.baulk -= dt;
     }
   }
 
@@ -448,15 +561,22 @@
       return { pedal: 0, gear: rig.gear };
     }
     const rpmIn = (to) => rig.rpm * g[to - 1] / g[rig.gear - 1];
+    if (rig.upT > 0) rig.upT -= dt;
     const up = 2000 + 1700 * p, down = 1150 + 250 * p;
     // On a climb the driver reads the load as well as the revs: no change up while the truck has stopped
     // gaining speed with the pedal down, and with the pedal on the floor the lowest gear that stays
     // under 3300 rpm (so 5th is dropped below about 96 km/h, 4th below about 68).
     const a = rig.accel || 0, hold = p > 0.6 && a < 0.12 && rig.rpm < 4150;
+    // nor while the wheels are spinning (the revs are theirs, not the road's), and first is only
+    // taken again when second has nearly stalled or the pedal is down
+    const spinning = Math.abs(rig.vw - rig.v) > 1, low1 = rig.gear === 2 ? 800 + 400 * p : down;
+    const tied = !rig.dump && rig.rpm - rig.rpmFromSpeed() < 200;      // not while the clutch is still slipping
     let want = 0;
-    if (rig.rpm > up && rig.gear < 5 && rpmIn(rig.gear + 1) > 1100 && !hold) want = rig.gear + 1;
-    else if (rig.gear > 1 && (rig.rpm < down || (p > 0.9 && rpmIn(rig.gear - 1) < 3300))) want = rig.gear - 1;
-    if (want) { rig.shiftT = 0.5; rig.nextGear = want; return { pedal: 0, gear: rig.gear }; }
+    if (rig.rpm > up && rig.gear < 5 && rpmIn(rig.gear + 1) > 1100 && !hold && !spinning && tied) want = rig.gear + 1;
+    // (no kick-down straight after a change up: the speed lost in the change itself would send it
+    // back down, and then up again, for ever; first to second is a big step and low range loses a lot)
+    else if (rig.gear > 1 && (rig.rpm < low1 || (p > 0.9 && !(rig.upT > 0) && rpmIn(rig.gear - 1) < 3300))) want = rig.gear - 1;
+    if (want) { rig.shiftT = 0.5; rig.nextGear = want; if (want > rig.gear) rig.upT = 3; return { pedal: 0, gear: rig.gear }; }
     return { pedal: p, gear: rig.gear };
   }
   function holdSpeed(rig, targetMs, dt) {
@@ -529,6 +649,9 @@
       // manual.cut is the autopilot lifting off for a bend (0 to 1)
       drive: (w, rig, t, dt) => {
         const p = w.manual.pedal * (1 - (w.manual.cut || 0));
+        if (w.manual.reverse) { rig.shiftT = 0; rig.nextGear = 0; return { pedal: p, gear: -1 }; }
+        if (rig.gear < 0) return { pedal: p, gear: w.manual.auto ? 1 : w.manual.gear };
+        if (w.manual.auto && w.manual.clutch > 0.5 && rig.gear > 0) return { pedal: p, gear: rig.gear };   // revving with the clutch down
         return w.manual.auto ? autoShift(w, rig, dt, p) : { pedal: p, gear: w.manual.gear };
       },
     },
@@ -538,7 +661,8 @@
   class World {
     constructor() {
       this.cfg = JSON.parse(JSON.stringify(DEFAULTS));
-      this.manual = { pedal: 0.3, gear: 3, auto: true, cut: 0 };
+      // low: LT230 low range. lock: its centre differential locked. clutch: the pedal held down (drive view)
+      this.manual = { pedal: 0.3, gear: 3, auto: true, cut: 0, low: false, lock: false, clutch: 0, reverse: false };
       this.brake = 0;
       this.dt = 0.005;
       this.rigs = { mech: new Rig('mech', this), digi: new Rig('digi', this) };
@@ -547,6 +671,10 @@
     setMechPreset(name) {
       const p = MECH_PRESETS[name]; if (!p) return;
       Object.assign(this.cfg.mech, { preset: name, qBase: p.qBase, pinRot: p.pinRot, starTurns: p.starTurns, restStop: p.restStop });
+    }
+    setTrim(name) {
+      const t = TRIMS[name]; if (!t) return;
+      Object.assign(this.cfg.vehicle, { trim: name, massKg: t.massKg, cdA: t.cdA, crr: t.crr, crrV: t.crrV });
     }
     setTurbo(name) {
       if (!TURBOS[name]) return;
@@ -560,6 +688,7 @@
     load(name) {
       const sc = SCENARIOS[name];
       this.scenarioName = name; this.scenario = sc; this.t = 0; this.done = false; this.brake = 0; this.manual.cut = 0;
+      Object.assign(this.manual, { low: false, lock: false, clutch: 0, reverse: false });
       const base = DEFAULTS.env;
       const keep = name === 'free' ? this.cfg.env : base;
       Object.assign(this.cfg.env, base, keep, sc.env || {});
@@ -571,7 +700,7 @@
         // settle the turbo and exhaust at the starting cruise so the run begins in steady state
         for (let i = 0; i < 1200; i++) {
           const p = holdSpeed(r, s.v, this.dt);
-          r.step(p, this.dt); r.v = s.v; r.rpm = Math.max(760, r.rpmFromSpeed());
+          r.step(p, this.dt); r.v = r.vw = s.v; r.rpm = Math.max(760, r.rpmFromSpeed());
         }
         r.fuelUsedMg = 0; r.smokeDose = 0; r.dist = 0; r.egtPeak = r.egtProbe;
       }
@@ -582,8 +711,13 @@
         const r = this.rigs[k];
         const cmd = this.scenario.drive(this, r, this.t, this.dt);
         if (cmd.gear !== undefined && cmd.gear !== r.gear) {
+          const was = r.gear;
           r.gear = cmd.gear;
-          if (r.gear > 0) r.rpm = Math.max(720, r.rpmFromSpeed());
+          if (this.cfg.env.trac && r.gear !== 0 && r.rpmFromSpeed() > 5200) {
+            // the lever will not go in: that gear at this speed would spin the engine past 5200 rpm
+            r.gear = was; r.baulk = 1.5;
+            if (!this.manual.auto && was > 0) this.manual.gear = was;
+          } else if (r.gear > 0 && !this.cfg.env.trac) r.rpm = Math.max(720, r.rpmFromSpeed());
         }
         r.step(cmd.pedal, this.dt);
         const g = this.scenario.goal;
@@ -615,7 +749,7 @@
   }
 
   const api = {
-    K, PUMP, DEFAULTS, MODES, MECH_PRESETS, TURBOS, EXHAUSTS, SCENARIOS, World, Rig, Controller, dynoSweep,
+    K, PUMP, DEFAULTS, MODES, MECH_PRESETS, TURBOS, EXHAUSTS, TRIMS, SCENARIOS, World, Rig, Controller, dynoSweep,
     volEff, pumpSpeedFactor, combustionEff, smokeFSN, opacityFromFSN, atmosphere,
     rotationShift, hwDepth, hwStroke, followerTravel, stopQuantity, pinForQuantity, mechPinPosition, governorDemand,
     interp, clamp,

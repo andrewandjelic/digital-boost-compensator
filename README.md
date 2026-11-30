@@ -76,7 +76,9 @@ What is in it:
 - **A virtual dyno**: full pedal at each speed, held until boost and exhaust temperature settle.
 - **A drive view**: a low-poly loop road with a flat highway, a 7 % ramp, switchbacks to a pass and a
   small city. In Free drive you take the wheel (W A S D), and the land under the truck sets the
-  grade and altitude the engine model sees.
+  grade and altitude the engine model sees. The truck has real gearing with low range, tyres that
+  grip according to the surface and the weight on each wheel, and an off-road trail to try them on:
+  gravel, lakeside mud, a ford, and a hill climbed in pitches of up to 38 %.
 - **Sound**: the engine and turbo are synthesised from the model's state and shaped to recordings of
   the real truck. The idle is the truck's own.
 
@@ -94,8 +96,8 @@ it becomes visible at about 15 %.
 
 | Run | Stock pump | Digital head |
 |---|---|---|
-| Third-gear pull, sea level, 1300 to 4000 rpm | 9.7 s, peak smoke 15 % | 9.3 s, peak smoke 4 % |
-| Same pull at 3000 m | 10.4 s, peak smoke 96 % | 10.1 s, peak smoke 10 % |
+| Third-gear pull, sea level, 1300 to 4000 rpm | 9.9 s, peak smoke 15 % | 9.5 s, peak smoke 4 % |
+| Same pull at 3000 m | 10.6 s, peak smoke 96 % | 10.3 s, peak smoke 10 % |
 | Towing up a hot mountain grade | peak smoke 76 %, 84.5 km/h at the end | peak smoke 4 %, 87.1 km/h at the end |
 
 Read those as the kind of behaviour to expect, not as predictions. In words:
@@ -156,6 +158,12 @@ In the drive view, click the picture to take the wheel: W A S D to drive, arrow 
 Q for the automatic gearbox, C for the camera (cabin, hood, chase), R to get back on the road,
 F for the full window. Drag to look around and use the wheel to zoom.
 
+For the rough stuff: Space stamps on the brakes (S brakes firmly without locking the wheels on dry
+tarmac), Shift is the clutch (hold it, rev, let go), L is low range, X locks the centre
+differential, and + and - set a pedal position that stays put, for crawling. The buttons under the
+view start you on the highway, the pass, in the city, on the trail or on the sand, and switch
+between dry and wet.
+
 ![The cabin view on the mountain ramp](docs/img/drive-cabin.png)
 
 ## The plan
@@ -185,8 +193,9 @@ sensor plan, what is known against what is guessed, and the sources.
 | `sim.js` | Physics model: engine, turbo, governor, pump stop, vehicle, digital controller, scenarios |
 | `view3d.js` | Cutaway 3D view of the stock compensator and the digital head (three.js r128) |
 | `app.js` | Bench UI: runs both trucks, log charts, dyno, set-up panels, CSV copy |
-| `track.js` | The drive view's road and land as plain data: 15.8 km loop, heights, city, look-ups (runs in Node) |
-| `drive.js` | Drive view: low-poly world, the two trucks, smoke, cameras, driving, autopilot |
+| `track.js` | The drive view's road and land as plain data: 15.8 km loop, heights, city, the lake, the 3.4 km off-road trail and its fine grid of ground, look-ups (runs in Node) |
+| `chassis.js` | Chassis and tyres for the truck you drive: weight on each wheel, grip by surface, open differentials, wheelspin, slides, locked brakes (runs in Node) |
+| `drive.js` | Drive view: low-poly world, the two trucks on live axles, smoke, dust and tyre marks, rain, cameras, driving, autopilot |
 | `voice.js` | Engine and turbo sound, sample by sample (AudioWorklet module, script fallback, Node) |
 | `audio.js` | Starts the voice, runs it through the impulse response, mixes turbo and road |
 | `ir.js` | Impulse response derived from the tone balance of the truck recordings |
@@ -203,6 +212,12 @@ spotting on the recordings (`gears.py`), the idle search and level match (`idle_
 `idle_render.js`, `idle_calib.py`), the hiss measurement (`hiss_check.js`) and the road checks
 (`track_check.js`, `track_plot.py`). They were written to be run once; some expect files from
 earlier steps beside them. The recordings themselves are not in the repository.
+
+Two of them are tests worth re-running after a change to the handling or the trail.
+`node tools/analysis/chassis_check.js` drives `sim.js` and `chassis.js` together on plain test
+grounds: clutch dumps and full-lock circles on each surface, stops from speed, steady corners, a
+swerve, climbs, tick-over crawl, descents and top speed. `node tools/analysis/trail_check.js` prints
+the trail's profile and checks its ground against the land around it.
 
 `index.html` stamps each script with its save time, so a plain refresh picks up edits.
 
@@ -232,6 +247,66 @@ the bench uses min-max).
 
 Assumed, in `PUMP` at the top of `sim.js`: 10 mm3/stroke per mm of follower travel, spring 11 N/mm
 with 39 N preload, 50 mm effective diaphragm diameter.
+
+Gearing is the Defender's: R380 gearbox 3.692 / 2.132 / 1.397 / 1.000 / 0.770 and 3.429 reverse,
+LT230 transfer box 1.410 high and 3.320 low, 3.54 axles. (First gear was 3.321 until 2026-11-29,
+which is the V8 and Discovery box; the ratios here come from parts suppliers' and owners' tables,
+not from a Land Rover document.)
+
+`TRIMS` in `sim.js` holds two bodies. Factory is the 1850 kg truck the published figures belong to
+(CdA 1.85 m2, rolling resistance 0.017). As driven is the real truck and is what the bench opens
+with: drag coefficient 0.75 against 0.66 bare, from a wind-tunnel simulation of it with its snorkel,
+A-bar, light bar and roof gear, and, assumed, 80 kg of fittings and all-terrain tyres at 0.020
+rising with the square of speed (35 % more at 130 km/h). On the level, with the VNT and the
+hand-tuned pump, the factory body reaches 141 km/h and the as-driven one 129 km/h (147 and 134 with
+the digital head). The owner's own experience is that it stops gaining at about 130. Down the 9 %
+side of the pass with the pedal down either reaches about 164 km/h, where the governor has cut the
+fuel (4350 rpm in fifth).
+
+Over-revving: the governor fades the fuel out between 4150 and 4650 rpm, so the engine cannot
+over-speed itself in any gear. Only the wheels can drive it faster, down a hill or after a change
+down at speed. The model then has no fuel and friction that climbs steeply past 4800 rpm (an
+assumed shape standing in for valve float and pumping losses), shows an over-rev warning, and in
+Free drive refuses a gear that would put the engine past 5200 rpm. There is no damage model.
+
+In Free drive the powertrain has a clutch and a wheel speed of its own (`stepTraction` in
+`sim.js`): engine speed follows the wheels, not the road, so spinning wheels rev the engine. Each
+step `chassis.js` tells it how much drive the tyres can take, and what they give once they slip.
+With the clutch up and the pedal up the idle spring adds fuel as the revs sag, so the truck pulls
+away and crawls at tick-over (5.6 km/h in high first, 2.4 km/h in low first, also up a 25 % slope).
+Braking with the pedal up, the model's driver puts the clutch down as the revs near idle; without
+that the idle governor fights the brakes, and in low first it wins. For crawling, the + and - keys
+(or the page's Pedal slider) set a pedal position that is held, a hand throttle, until W, S or
+Space is touched. With the min-max governor the pedal sets fuel, not speed, so in low first on the
+level up to 8 % is still the 2.4 km/h tick-over crawl, 10 % is 5.8 km/h and 14 % is 10.6 km/h;
+the all-speed governor option makes the same keys set a speed.
+Scripted runs do not use any of this: their tyres never slip.
+
+Three figures here were set from the owner's account of the real truck, on 2026-11-29, and are
+assumptions with nothing measured behind them:
+
+- **Rotating inertia of the engine, 0.40 kg m2** (`ENGINE_I`; it was 0.28). He found it revved too
+  quickly. In neutral with the pedal stamped it now takes 0.70 s from idle to 4000 rpm (it took
+  0.51), and first gear takes 2.5 s to get there from rest. It also slows the scripted runs a
+  little: the standing start to 100 km/h takes about 0.45 s longer.
+- **Smoke when lugging** (`lugPenalty`). Below about 1200 rpm the same mixture now smokes far more,
+  for the pump's falling injection pressure. Floored in fourth with the hand-tuned stock pump:
+  24 % opacity from 1150 rpm, 44 % from 1000, and solid black from 800. The digital head's smoke
+  limit uses the same rule, so it stays at 4 % and gives up torque for it (128 N m against 163 at
+  800 rpm). The standing-start run now shows a black puff as the clutch bites (96 % for an
+  instant; it showed 36 %).
+- **Torque through a dumped clutch, 440 N m** (`CLUTCH_T`). Enough to break the tyres loose in
+  first gear and not in second.
+
+Exhaust temperature. The owner's gauge reads Fahrenheit, from a probe before the turbo in the EGR
+blanking plate. It has shown 850 F (454 C) at most in ordinary driving, and he expects about
+1000 F (538 C) if he held full throttle. With the bench's defaults the model gives 797 F after two
+seconds of full throttle from an 80 km/h cruise, 964 F after five, and settles at 1027 F (553 C)
+with the stock pump and 1085 F (585 C) with the digital head. That agrees, so the "Hand-tuned"
+preset's fuelling (59 mm3 a stroke at 1.25 bar, a lean lambda of 1.85) was left alone. The bench
+shows both scales. Turning its max-fuel screw up shows what more fuel would cost (2800 rpm, full
+load): 48 gives 70 mm3, lambda 1.55, 643 C and 94 kW; 56 gives 78 mm3, lambda 1.40, 704 C and
+105 kW.
 
 ## Sound
 
@@ -267,6 +342,13 @@ gas stream. Each position has a `hiss50` (its level at the slider's default): 0.
 The exhaust is a 3.1 m pipe model (length assumed) that rings at odd quarter-wave tones, which rise
 with gas temperature, followed by a silencer low-pass.
 
+The tyres have sounds of their own in Free drive (`buildTyres` in `audio.js`), all made from noise
+with no recording behind them: a screech for rubber sliding on tarmac (two narrow bands whose pitch
+rises with the slide, chopped into chirps when the back axle tramps), a crunch of many small bursts
+on gravel and dirt, a hiss on sand and on wet roads, a low rumble in mud, and a splash in the ford.
+Their levels were set by measurement against the engine's (a four-wheel lock-up about as loud as the
+engine at full load, gravel at 50 km/h about a third of that) and have not been judged by ear.
+
 ## Drive view
 
 The two trucks run on a low-poly loop road: 4.5 km of dead-flat highway, a 1.7 km ramp at a steady
@@ -277,8 +359,99 @@ the ramp, the altitude pull on the pass).
 In Free drive the truck picked above the pump view is driven here, and the land under it sets
 `env.grade`, extra rolling resistance off the tarmac (`env.crrAdd`) and the height climbed
 (`env.altAdd`). Free drive has an automatic gearbox (`autoShift`) that holds a gear under load; in
-the wrong gear on a climb the engine lugs. Without the keyboard focus an autopilot keeps to the
-loop with the pedal where the Pedal slider is, so the pump settings can be changed while it drives.
+the wrong gear on a climb the engine lugs.
+
+### Grip, and what the truck does with it
+
+`chassis.js` moves the truck you drive. Each wheel stands on its own patch of ground and gets its
+grip from the surface under it and the weight on it. The weight shifts with braking, drive and
+cornering, with the slope and bank of the ground, and with ground that is twisted between the
+axles. A tyre's sideways force grows with slip angle to a peak and then eases to the sliding value;
+drive and braking use the grip first. A wheel that spins or is locked just slides: its force points
+against the way its tread moves over the ground, so it steers nothing.
+
+| Surface | Grip, dry | Wet | Left when sliding | Extra rolling resistance |
+|---|---|---|---|---|
+| Tarmac | 1.00 | 0.62 | 76 % | none |
+| Rock | 0.78 | 0.50 | 82 % | 0.02 |
+| Dirt | 0.62 | 0.42 | 86 % | 0.022 |
+| Gravel | 0.60 | 0.52 | 88 % | 0.018 |
+| Grass | 0.55 | 0.36 | 85 % | 0.035 |
+| Sand | 0.45 | 0.50 | 95 % | 0.14 |
+| Mud | 0.32 | 0.27 | 92 % | 0.11 |
+
+These are typical figures for all-terrain tyres, not measurements of this truck. They are the
+grip along the tyre, for braking and drive. Sideways a tall all-terrain tyre holds less: 82 % of
+that. A tyre also grips less for its weight the harder it is loaded (15 % less at twice its share),
+and the front axle carries 58 % of the body's lean, so the outside front tyre gives up first. On
+dry tarmac the truck corners at about 0.65 g and then pushes wide.
+
+The three differentials are open, as on the Defender. An axle gives both its wheels the same
+torque, so it pushes no harder than twice what its lighter wheel can hold, and the centre
+differential does the same between the axles until it is locked. That one rule produces most of
+what the real truck does. Measured with `chassis_check.js`:
+
+- **Dry tarmac, wheel hard over, clutch dumped in first, pedal held.** With the centre
+  differential locked the wheels run more than 11 km/h faster than the road for 0.6 s and the back
+  axle tramps a few times. With it open, one inside front wheel carries on spinning for over two
+  seconds. Either way the tail does not step out: the truck pushes wide, circling at 33 km/h on a
+  radius of about 15 m with the wheels pointing round one of 5 m.
+- **The same in second gear.** No wheelspin. The revs are dragged from 4580 to about 1000 rpm in
+  0.8 s and the truck lurches to 16 km/h. In third they fall to 545 rpm in a cloud of smoke.
+- **Steering held over at speed.** The lock winds on as long as the key is held. From 76 km/h it
+  reaches 0.65 g after a second at 8 degrees of lock; held on to 13.5 degrees the front tyres
+  slide at 3.5 m/s, the rear ones not at all, and the truck holds 0.61 g and runs wide.
+- **Gravel, centre differential locked, wheel hard over, floored.** It spins round, 1.4 turns in
+  ten seconds. With the centre open it circles with the tail about 5 degrees out.
+- **Sand, mud or wet grass, locked, floored on full lock.** All four wheels spin and the truck
+  turns round on the spot, about two full turns in ten seconds. With the centre differential open
+  only one axle spins and it runs a wide circle.
+- **Brakes.** S asks for 0.68 g, which stops from 100 km/h in 58 m on dry tarmac without locking a
+  wheel. Space asks for more than any tyre has: the wheels lock (there is no ABS), the truck slides
+  53 m and turns about 20 degrees to the left, because the driver's weight is on the left. In the
+  wet both take 78 m, and the firm one already locks the front wheels.
+- **Climbs.** Low first holds 2.3 km/h up 25 % at tick-over. On a 35 % dirt slope with the pedal
+  held down, the front axle spins if the centre differential is open (14 m gained in 20 s); locked,
+  the truck climbs (44 m). 55 % is beyond dry dirt. In mud it climbs 10 % and not 18 %.
+
+The driver in the model eases the pedal when the wheels spin on a climb (a keyboard pedal is all or
+nothing), unless the clutch was dumped. Not modelled: roll-over, tyre sidewalls, the wind-up of a
+locked centre differential on tarmac, and anything a locking axle differential or traction control
+would do.
+
+![Wheels locked on the highway: black lines and tyre smoke, and the nose swinging left](docs/img/skid-marks.jpg)
+
+### The trail, the lake and the rain
+
+![The rock steps on the trail, a 32 % pitch, in low range with the centre differential locked](docs/img/trail-rock-steps.jpg)
+
+East of the town a lake lies in the basin, with a flat of sand on its far shore. The trail
+(`TVERT` in `track.js`) starts at the town's east edge: 380 m of wide gravel, 450 m of mud ruts
+along the lake's north shore with a 40 m ford, sand, then the hill behind in pitches of 20, 30 and
+25 %, with ruts, rock steps, a stretch of alternating humps a wheelbase apart that twists the
+axles, an off-camber traverse, a hairpin, and a last pitch that reaches 38 %, to a lookout 325 m
+up. It follows the land's own heights, smoothed. The land mesh has 14 m cells, far too coarse for
+ruts, so the trail carries its own grid of ground (0.8 m along, 13 points across), which both the
+picture and the tyres use.
+
+A test driver that follows the trail at 14 to 18 km/h reaches the lookout in the dry: in 900 s
+with a second of wheelspin in low range with the centre differential locked, and in high range
+with the centre open with about 100 s of it. In the wet, in low range and locked, it gets as far
+as the last pitch (41 % on wet rock) and stops there.
+
+![The mud ruts along the lake shore](docs/img/trail-mud.jpg)
+
+The axles are drawn as live axles: each leans to the ground under its own two wheels, up to the
+limit of the springs, and the body rides on them with a 1.4 Hz bounce. Wheels turn at their own
+speeds, so a spinning or locked wheel shows. Loose ground throws dust or clods, a sliding tyre on
+tarmac smokes and leaves a black line, and rain brings spray and a grey sky. Without the keyboard focus an autopilot keeps to the
+loop with the pedal where the Pedal slider is, so the pump settings can be changed while it drives
+(a lap in 563 s dry and 612 s wet at 70 % pedal, within 1.3 m of its lane, without a slide).
+The buttons under the view do not take the keyboard away, so the truck stays driven while you
+change camera, weather or range. Clicking anywhere else lets go of the wheel. The autopilot then
+takes over only if the truck is on the road and pointing along it, easing across to its lane over
+a few seconds (0.3 g at most from the middle of the highway at 77 km/h) and turning the wheel no
+faster than a driver would; anywhere else it straightens the wheel and brakes gently to a stop.
 The other truck gets the same pedal, gear and road and is drawn at the distance it has gained or
 lost. The three cameras are tied to the three listening positions. Smoke puffs follow the model's
 opacity figure, drawn darker than that figure alone would give.
