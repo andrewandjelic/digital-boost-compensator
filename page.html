@@ -1,0 +1,716 @@
+<title>Digital Boost Compensator</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: an instrument bench. A wide stage with the cutaway and a live table beside it, a transport
+   bar, small-multiple log charts, two set-up panels, then the dyno. Reading views sit behind tabs. */
+:root {
+  --bg: #eceff3; --surface: #f8f9fb; --stage: #dbe1e8; --plate: #262e38; --plate-ink: #e4e8ed;
+  --ink-1: #141a21; --ink-2: #46515d; --ink-3: #6e7a87; --line: #ccd4dd; --grid: #dde3ea;
+  --mech: #d95926; --digi: #2a78d6; --warn: #b4342a; --ok: #1e7f48; --focus: #2a78d6;
+  --font-display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11151a; --surface: #1a2027; --stage: #222a33; --plate: #0b0e12; --plate-ink: #d5dbe2;
+    --ink-1: #e9edf1; --ink-2: #aab5c0; --ink-3: #7f8b97; --line: #2d3741; --grid: #262f39;
+    --mech: #e0692f; --digi: #3987e5; --warn: #f0766c; --ok: #49b97b; --focus: #6aa7f0; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11151a; --surface: #1a2027; --stage: #222a33; --plate: #0b0e12; --plate-ink: #d5dbe2;
+  --ink-1: #e9edf1; --ink-2: #aab5c0; --ink-3: #7f8b97; --line: #2d3741; --grid: #262f39;
+  --mech: #e0692f; --digi: #3987e5; --warn: #f0766c; --ok: #49b97b; --focus: #6aa7f0; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink-1); font: 15px/1.5 var(--font-body); }
+.wrap { max-width: 1320px; margin: 0 auto; padding-block: 20px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 22px; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: 0.01em; }
+h1 { font-size: 2.5rem; line-height: 1; font-weight: 700; text-transform: uppercase; }
+h2 { font-size: 1.55rem; line-height: 1.1; text-transform: uppercase; }
+h3 { font-size: 1.15rem; line-height: 1.2; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-2); }
+p { margin: 0; }
+a { color: var(--digi); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.num, td, output, .chart-vals b { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+
+/* header: the pump's own ID plate beside the name */
+.top { display: flex; flex-wrap: wrap; gap: 18px 28px; align-items: flex-end; }
+.plate { background: var(--plate); color: var(--plate-ink); font: 500 0.8rem/1.45 var(--font-data); letter-spacing: 0.14em;
+  padding: 10px 14px; border-radius: 3px; display: grid; }
+.plate span:first-child { color: var(--ink-3); }
+.top-text { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.lede { color: var(--ink-2); max-width: 68ch; }
+.tabs { display: flex; flex-wrap: wrap; gap: 2px 22px; border-bottom: 1px solid var(--line); }
+.tabs a { font: 600 1.15rem/1 var(--font-display); text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3);
+  text-decoration: none; padding: 10px 0 9px; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.tabs a[aria-current="page"] { color: var(--ink-1); border-bottom-color: var(--digi); }
+.view { display: flex; flex-direction: column; gap: 26px; }
+.section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.section-head { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: baseline; }
+.hint { color: var(--ink-3); font-size: 0.87rem; }
+
+/* stage */
+.bench-top { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.stage-box { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.stage-wrap { position: relative; background: var(--stage); border-radius: 4px; overflow: hidden; aspect-ratio: 4 / 3; max-width: 100%; min-height: 300px; }
+#stage { position: absolute; inset: 0; }
+#stage canvas { width: 100%; height: 100%; display: block; touch-action: pan-y; cursor: grab; }
+#labels { position: absolute; inset: 0; pointer-events: none; }
+.callout { position: absolute; left: 0; top: 0; font: 500 0.74rem/1 var(--font-body); color: var(--ink-1); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 2px; padding: 4px 6px; white-space: nowrap; }
+.callout-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.callout-lines path { fill: none; stroke: var(--ink-2); stroke-width: 1; }
+.callout-lines circle { fill: var(--ink-1); }
+#stage-fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--ink-2); }
+.stage-bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.stage-bar .spacer { flex: 1; }
+
+/* drive view: the two trucks on the road. The scene is always daylight, so its read-outs keep their own colours. */
+.drive { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin-top: 10px; }
+.drive-wrap { position: relative; background: #cddeed; border-radius: 4px; overflow: hidden; aspect-ratio: 16 / 9; min-height: 240px; cursor: grab; touch-action: pan-y; }
+.drive-wrap:active { cursor: grabbing; }
+.drive-wrap:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+.drive-wrap.expanded { position: fixed; inset: 0; z-index: 80; aspect-ratio: auto; border-radius: 0; outline: 0; touch-action: none; }
+#drive-stage { position: absolute; inset: 0; }
+#drive-stage canvas { width: 100%; height: 100%; display: block; }
+#drive-fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: #26303a; }
+.dv-hud { position: absolute; inset: 0; pointer-events: none; color: #f2f5f8; }
+.dv-plate { background: rgba(11, 14, 18, 0.66); border-radius: 3px; }
+.dv-who { position: absolute; left: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; padding: 6px 10px;
+  font: 600 0.82rem/1.2 var(--font-body); max-width: calc(100% - 190px); }
+.dv-who .sw { margin-right: -4px; }
+#dv-gap { color: #c6cfd9; font-weight: 400; }
+#dv-map { position: absolute; right: 10px; top: 10px; width: 150px; height: 95px; }
+.dv-read { position: absolute; left: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 20px); }
+.dv-cell { padding: 6px 10px 7px; min-width: 78px; display: grid; grid-template-columns: auto auto; column-gap: 6px; align-items: baseline; justify-content: start; }
+.dv-cell b { font: 600 1.9rem/1 var(--font-display); letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+.dv-cell span { font: 400 0.72rem/1 var(--font-body); color: #c6cfd9; }
+.dv-cell small { grid-column: 1 / -1; font: 400 0.7rem/1.3 var(--font-data); color: #c6cfd9; }
+.dv-bar { grid-column: 1 / -1; height: 4px; background: rgba(255, 255, 255, 0.2); border-radius: 2px; overflow: hidden; margin-top: 4px; }
+.dv-bar i { display: block; height: 100%; width: 0; background: #f2f5f8; }
+.dv-flag { position: absolute; right: 10px; bottom: 10px; background: #b4342a; color: #fff; font: 600 0.8rem/1 var(--font-body); padding: 7px 10px; border-radius: 3px; letter-spacing: 0.04em; }
+.dv-flag[data-kind="note"] { background: rgba(11, 14, 18, 0.66); }
+.dv-msg { position: absolute; left: 10px; top: 46px; padding: 6px 10px; font: 500 0.8rem/1.35 var(--font-body); max-width: calc(100% - 190px); }
+.dv-msg:empty { display: none; }
+#dv-pip { position: absolute; right: 10px; bottom: 50px; width: min(320px, 34vw); aspect-ratio: 4 / 3; background: var(--stage); border-radius: 3px; border: 1px solid rgba(255, 255, 255, 0.3); }
+.dv-close { display: none; position: absolute; right: 172px; top: 10px; pointer-events: auto; }
+.drive-wrap.expanded .dv-close { display: block; }
+@media (max-width: 560px) { #dv-map { display: none; } .dv-who { max-width: calc(100% - 20px); } .dv-cell b { font-size: 1.4rem; } .dv-cell { min-width: 62px; padding: 5px 8px; } }
+
+/* controls */
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; background: var(--surface); }
+.seg button { font: 500 0.84rem/1 var(--font-body); color: var(--ink-2); background: none; border: 0; border-right: 1px solid var(--line);
+  padding: 8px 11px; cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink-1); color: var(--bg); }
+.seg button[data-value="custom"] { cursor: default; font-style: italic; }
+.btn { font: 600 0.9rem/1 var(--font-body); color: var(--ink-1); background: var(--surface); border: 1px solid var(--ink-3); border-radius: 3px;
+  padding: 9px 14px; cursor: pointer; }
+.btn.primary { background: var(--digi); border-color: var(--digi); color: #fff; min-width: 6.5em; }
+.btn.small { padding: 6px 9px; font-weight: 500; }
+select { font: 500 0.92rem/1.2 var(--font-body); color: var(--ink-1); background: var(--surface); border: 1px solid var(--ink-3); border-radius: 3px;
+  padding: 8px 10px; max-width: 100%; }
+.check { display: inline-flex; gap: 6px; align-items: center; font-size: 0.87rem; color: var(--ink-2); }
+.field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; }
+.field label { font-size: 0.87rem; font-weight: 500; }
+.field output { font-size: 0.8rem; color: var(--ink-2); text-align: right; }
+.field input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--ink-2); margin: 2px 0 0; }
+.field .hint { grid-column: 1 / -1; font-size: 0.78rem; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 22px; }
+
+/* run panel + live table */
+.run { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.transport { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.clock { font: 500 1.05rem/1 var(--font-data); margin-left: auto; }
+.sound { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 10px 16px; align-items: center; }
+@media (max-width: 640px) { .sound { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.btn[aria-pressed="true"] { background: var(--ink-1); color: var(--bg); border-color: var(--ink-1); }
+.field label.check { font-weight: 500; color: var(--ink-1); }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
+th, td { padding: 4px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 500; }
+tbody th { text-align: left; color: var(--ink-2); }
+thead th { font: 600 0.92rem/1.2 var(--font-display); text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-2); border-bottom-color: var(--ink-3); }
+.unit { color: var(--ink-3); font-size: 0.78rem; margin-left: 6px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: baseline; }
+.sw-mech { background: var(--mech); } .sw-digi { background: var(--digi); }
+.pill { display: inline-flex; align-items: center; gap: 7px; font-size: 0.84rem; font-weight: 500; padding: 5px 10px; border-radius: 99px;
+  border: 1px solid var(--line); background: var(--surface); }
+.pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.pill[data-state="warn"]::before { background: var(--mech); }
+.pill[data-state="fault"]::before { background: var(--warn); }
+.status-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 0.84rem; color: var(--ink-2); }
+.pipe { display: inline-flex; align-items: center; gap: 6px; }
+.pipe .puff { display: inline-block; width: 26px; height: 12px; border-radius: 6px; background: var(--ink-1); opacity: calc(0.1 + 0.85 * var(--puff, 0)); }
+.pipe::after { content: attr(data-smoke); font-family: var(--font-data); color: var(--ink-1); }
+.scroll-x { overflow-x: auto; }
+
+/* charts */
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.87rem; color: var(--ink-2); }
+.grid-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px 22px; }
+.chart { min-width: 0; border-top: 1px solid var(--ink-3); padding-top: 6px; }
+.chart-head { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.chart-title { font: 600 1.02rem/1.2 var(--font-display); text-transform: uppercase; letter-spacing: 0.05em; }
+.chart-unit { color: var(--ink-3); font-size: 0.78rem; }
+.chart-vals { margin-left: auto; font-size: 0.84rem; display: inline-flex; align-items: baseline; }
+.chart-vals b { font-weight: 500; margin-right: 10px; } .chart-vals b:last-child { margin-right: 0; }
+.chart canvas { width: 100%; height: 124px; display: block; touch-action: pan-y; }
+.setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 26px 30px; align-items: start; }
+.setup .section { gap: 14px; }
+.setup .chart canvas { height: 190px; }
+textarea { width: 100%; height: 120px; font: 0.75rem/1.3 var(--font-data); background: var(--surface); color: var(--ink-1); border: 1px solid var(--line); }
+details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
+
+/* reading views */
+.prose { display: flex; flex-direction: column; gap: 12px; max-width: 72ch; }
+.prose ul, .prose ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 28px 40px; align-items: start; }
+.chain { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.87rem; }
+.chain span { border: 1px solid var(--line); background: var(--surface); padding: 6px 9px; border-radius: 3px; }
+.chain b { color: var(--ink-3); font-weight: 400; }
+.note { border-left: 3px solid var(--mech); padding: 2px 0 2px 12px; color: var(--ink-2); max-width: 72ch; }
+.reading table { font-size: 0.87rem; }
+.reading th, .reading td { text-align: left; white-space: normal; vertical-align: top; font-family: var(--font-body); }
+.reading td.num { font-family: var(--font-data); white-space: nowrap; }
+.tag { font: 500 0.72rem/1 var(--font-data); padding: 3px 6px; border-radius: 2px; border: 1px solid var(--line); white-space: nowrap; }
+.tag.m { color: var(--ok); } .tag.e { color: var(--mech); } .tag.g { color: var(--warn); }
+.sources { columns: 2 320px; column-gap: 40px; font-size: 0.85rem; padding-left: 1.2em; margin: 0; }
+.sources li { break-inside: avoid; margin-bottom: 5px; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .bench-top { grid-template-columns: minmax(0, 1fr); }
+  h1 { font-size: 2rem; }
+  .stage-wrap { aspect-ratio: 1 / 1; }
+}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="plate" aria-label="Pump identification plate"><span>MADE IN GERMANY</span><span>0 460 414 098</span><span>VE4/11F2000 R 509</span><span>ERR 4419</span></div>
+    <div class="top-text">
+      <h1>Digital Boost Compensator</h1>
+      <p class="lede">A concept study and virtual test bench for the 300Tdi's Bosch VE pump: take the diaphragm, spring and star wheel off the top, drive the boost pin with a stepper, and let a controller that measures air decide the full-load fuel limit.</p>
+    </div>
+  </header>
+  <nav class="tabs" aria-label="Views">
+    <a href="#bench">Test bench</a><a href="#concept">How it works</a><a href="#sensors">Sensors and logging</a><a href="#build">Build and measure</a>
+  </nav>
+
+  <!-- ====================================================== BENCH -->
+  <main class="view" id="view-bench">
+    <div class="bench-top">
+      <div class="stage-box">
+        <div class="stage-wrap">
+          <div id="stage"></div><div id="labels"></div>
+          <div id="stage-fallback" hidden>The 3D view needs WebGL and the three.js library. The charts and controls below still work.</div>
+        </div>
+        <div class="stage-bar">
+          <div class="seg" role="group" aria-label="Which head to show">
+            <button type="button" data-head="mech" aria-pressed="false">Stock compensator</button>
+            <button type="button" data-head="digi" aria-pressed="true">Digital head</button>
+          </div>
+          <label class="check"><input type="checkbox" id="labels-on" checked> Labels</label>
+          <span class="spacer"></span>
+          <button type="button" class="btn small" id="zoom-out" aria-label="Zoom out">&minus;</button>
+          <button type="button" class="btn small" id="zoom-in" aria-label="Zoom in">+</button>
+          <button type="button" class="btn small" id="view-reset">Reset view</button>
+        </div>
+        <p class="hint" id="stage-note"></p>
+        <p class="hint">Drag to turn, Shift-drag to pan, Ctrl-scroll or the buttons to zoom. Sizes are estimates from published measurements and photos, not from your pump.</p>
+
+        <div class="drive">
+          <h3>On the road</h3>
+          <div class="drive-wrap" id="drive-wrap" tabindex="0" role="application" aria-label="Drive view of the two trucks. Click it, then use W A S D to drive.">
+            <div id="drive-stage"></div>
+            <div class="dv-hud">
+              <div class="dv-who dv-plate"><i class="sw" id="dv-sw"></i><span id="dv-who"></span><span id="dv-gap"></span></div>
+              <canvas id="dv-map" class="dv-plate" width="300" height="190" aria-hidden="true"></canvas>
+              <button type="button" class="btn small dv-close" id="dv-close">Shrink (Esc)</button>
+              <div class="dv-read">
+                <div class="dv-cell dv-plate"><b id="dv-speed">0</b><span>km/h</span><small id="dv-mph">0 mph</small></div>
+                <div class="dv-cell dv-plate"><b id="dv-rpm">0</b><span>rpm</span><div class="dv-bar"><i id="dv-rpmbar"></i></div></div>
+                <div class="dv-cell dv-plate"><b id="dv-gear">N</b><span id="dv-gearmode">gear</span></div>
+                <div class="dv-cell dv-plate"><b id="dv-grade">0</b><span>% grade</span><small id="dv-elev"></small></div>
+              </div>
+              <div class="dv-flag" id="dv-flag" hidden></div>
+              <div class="dv-msg dv-plate" id="dv-msg"></div>
+              <canvas id="dv-pip" width="480" height="360" hidden aria-hidden="true"></canvas>
+            </div>
+            <div id="drive-fallback" hidden>The drive view needs WebGL and the three.js library. The bench still works without it.</div>
+          </div>
+          <div class="stage-bar">
+            <span class="hint">Take the wheel on the</span>
+            <div class="seg" role="group" aria-label="Start driving from">
+              <button type="button" data-place="highway">Highway</button><button type="button" data-place="pass">Mountain pass</button><button type="button" data-place="city">City</button>
+            </div>
+            <div class="seg" role="group" aria-label="Camera and listening position">
+              <button type="button" data-seg="listen" data-value="cabin">Cabin</button>
+              <button type="button" data-seg="listen" data-value="bay">Hood</button>
+              <button type="button" data-seg="listen" data-value="exhaust">Chase</button>
+            </div>
+            <span class="spacer"></span>
+            <button type="button" class="btn small" id="drive-expand">Expand</button>
+          </div>
+          <p class="hint">Click the view, then: <b>W</b> pedal, <b>S</b> brake (hold at a stop to back up), <b>A D</b> steer, <b>&uarr; &darr;</b> change gear, <b>Q</b> auto gears, <b>C</b> camera, <b>R</b> back on the road, <b>G</b> line the trucks up, <b>F</b> full window, <b>Esc</b> let go. Drag with the mouse to look around, or to swing the chase camera round the truck; the wheel zooms once the view is clicked; double-click puts the view back. When you let go, an autopilot keeps the truck on the loop road with the pedal where the Pedal slider is, so you can change the pump settings while it drives.</p>
+          <p class="hint">You sit in the green truck; it has the pump picked above the pump view, and the disc on its spare wheel is that pump's colour. The other truck is orange for the stock pump or blue for the digital head. It gets the same pedal, gear and road, and is drawn as far ahead or behind as it has pulled. In Free drive the land under the truck sets the grade the engine model sees; scripted runs play on the highway, the 7 % ramp or the pass. The 15.8 km loop: 4.5 km of flat highway, a climb of 325 m at 7 to 9 %, and the same back down.</p>
+        </div>
+      </div>
+
+      <div class="run">
+        <div class="section">
+          <h2>Run</h2>
+          <select id="scenario" aria-label="Scenario">
+            <option value="pull3">Third-gear pull</option>
+            <option value="launch">Standing start to top speed</option>
+            <option value="lug4">Lugging stab (smoke test)</option>
+            <option value="half">Half pedal in 3rd</option>
+            <option value="overtake">Overtake in 5th</option>
+            <option value="tow">Towing up a hot mountain grade</option>
+            <option value="pass">Third-gear pull at 3000 m</option>
+            <option value="free">Free drive</option>
+          </select>
+          <p class="hint" id="scenario-blurb"></p>
+          <div class="transport">
+            <button type="button" class="btn primary" id="btn-run">Run</button>
+            <button type="button" class="btn" id="btn-restart">Restart</button>
+            <button type="button" class="btn" id="btn-finish">Skip to end</button>
+            <div class="seg" role="group" aria-label="Playback speed">
+              <button type="button" data-seg="speed" data-value="0.25">&frac14;&times;</button>
+              <button type="button" data-seg="speed" data-value="1">1&times;</button>
+              <button type="button" data-seg="speed" data-value="4">4&times;</button>
+            </div>
+            <span class="clock" id="clock">0.0 s</span>
+          </div>
+          <div class="sound">
+            <button type="button" class="btn" id="btn-sound" aria-pressed="false">Sound off</button>
+            <div class="field"><label for="a-vol">Volume</label><output id="a-vol-out"></output><input type="range" id="a-vol" min="0" max="140" step="1"></div>
+            <div class="field"><label for="a-turbo">Turbo</label><output id="a-turbo-out"></output><input type="range" id="a-turbo" min="0" max="300" step="5"></div>
+            <div class="field"><label for="a-air">Air rush and wind</label><output id="a-air-out"></output><input type="range" id="a-air" min="0" max="150" step="5"></div>
+          </div>
+          <div class="seg" role="group" aria-label="Listening position and camera">
+            <button type="button" data-seg="listen" data-value="cabin">Cabin</button>
+            <button type="button" data-seg="listen" data-value="bay">Engine bay</button>
+            <button type="button" data-seg="listen" data-value="exhaust">Exhaust</button>
+          </div>
+          <p class="hint" id="sound-note">Engine, exhaust and turbo. Engine bay and Exhaust are matched to your two microphones.</p>
+          <p class="hint">Air rush is the steady whoosh of induction, turbo and gas flow under load; at 100 % the engine bay and exhaust carry as much of it as your recordings do. Wind and tyre noise follow road speed. At tick-over with the pedal up you hear a few seconds of your own recording on a loop (engine bay or exhaust microphone; the cabin is the engine-bay one through a bulkhead), and the model fades in as the revs or the pedal come up. The same slider sets the steady hiss in the Engine bay and Exhaust positions, which is as recorded only from 100 % up. The cabin is a model, not a recording. The camera in the drive view moves with the microphone: cabin, bonnet, or behind the tailpipe.</p>
+          <div id="free-controls" hidden>
+            <div class="fields">
+              <div class="field"><label for="pedal">Pedal</label><output id="pedal-out"></output><input type="range" id="pedal" min="0" max="100" step="1"></div>
+              <div class="field"><label for="e-grade">Road grade</label><output id="e-grade-out"></output><input type="range" id="e-grade" min="-8" max="15" step="1"></div>
+              <div class="field"><label for="e-alt">Altitude</label><output id="e-alt-out"></output><input type="range" id="e-alt" min="0" max="4000" step="100"></div>
+              <div class="field"><label for="e-trailer">Trailer</label><output id="e-trailer-out"></output><input type="range" id="e-trailer" min="0" max="2500" step="100"></div>
+            </div>
+            <div class="seg" role="group" aria-label="Gear" style="margin-top:12px">
+              <button type="button" data-seg="gear" data-value="auto">Auto</button>
+              <button type="button" data-seg="gear" data-value="0">N</button><button type="button" data-seg="gear" data-value="1">1</button>
+              <button type="button" data-seg="gear" data-value="2">2</button><button type="button" data-seg="gear" data-value="3">3</button>
+              <button type="button" data-seg="gear" data-value="4">4</button><button type="button" data-seg="gear" data-value="5">5</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="scroll-x">
+            <table id="readout">
+              <thead><tr><th scope="col" style="text-align:left">Live</th><th scope="col"><i class="sw sw-mech"></i>Stock pump</th><th scope="col"><i class="sw sw-digi"></i>Digital</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="status-row">
+            <span class="pill" id="limiter" data-state="ok">Smoke limit</span>
+            <span>Tailpipe</span>
+            <span class="pipe" id="pipe-mech" data-smoke="clear"><i class="sw sw-mech"></i><span class="puff"></span></span>
+            <span class="pipe" id="pipe-digi" data-smoke="clear"><i class="sw sw-digi"></i><span class="puff"></span></span>
+          </div>
+        </div>
+
+        <div class="section">
+          <h3>This run</h3>
+          <div class="scroll-x">
+            <table id="summary">
+              <thead><tr><th scope="col" style="text-align:left">Result</th><th scope="col"><i class="sw sw-mech"></i>Stock pump</th><th scope="col"><i class="sw sw-digi"></i>Digital</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Data log</h2>
+        <div class="legend"><span><i class="sw sw-mech"></i>Stock pump with its mechanical compensator</span><span><i class="sw sw-digi"></i>Same engine with the digital head</span></div>
+        <span class="hint" id="strip-when">Latest values</span>
+      </div>
+      <div class="grid-charts" id="strips"></div>
+      <div class="stage-bar">
+        <button type="button" class="btn small" id="btn-csv">Copy log as CSV</button>
+        <span class="hint" id="csv-note">13 channels per truck at 20 Hz, ready for a spreadsheet or MegaLogViewer.</span>
+      </div>
+      <textarea id="csv-box" hidden aria-label="Log as CSV"></textarea>
+    </section>
+
+    <div class="setup">
+      <section class="section">
+        <h2><i class="sw sw-mech"></i>Stock pump set-up</h2>
+        <div class="seg" role="group" aria-label="Mechanical preset">
+          <button type="button" data-seg="mech-preset" data-value="stock">Factory</button>
+          <button type="button" data-seg="mech-preset" data-value="tuned">Hand-tuned</button>
+          <button type="button" data-seg="mech-preset" data-value="custom" tabindex="-1">Custom</button>
+        </div>
+        <p class="hint">Factory is the pump as your bookmarked tuning guide found one, with the pin about 100&deg; from maximum. Hand-tuned follows that guide's recipe: pin at maximum, stop screw 1&frac12; turns in, a softer star wheel, and the max-fuel screw up a touch.</p>
+        <div class="fields">
+          <div class="field"><label for="m-qbase">Max-fuel screw</label><output id="m-qbase-out"></output><input type="range" id="m-qbase" min="30" max="46" step="0.5"><span class="hint">Moves the whole curve up or down.</span></div>
+          <div class="field"><label for="m-rot">Pin rotation</label><output id="m-rot-out"></output><input type="range" id="m-rot" min="0" max="180" step="5"><span class="hint">The cone sits off-centre: turning it shifts fuel at every boost level.</span></div>
+          <div class="field"><label for="m-star">Star wheel</label><output id="m-star-out"></output><input type="range" id="m-star" min="-2" max="3" step="0.25"><span class="hint">Spring preload: slides the curve sideways along boost.</span></div>
+          <div class="field"><label for="m-smoke">Smoke screw</label><output id="m-smoke-out"></output><input type="range" id="m-smoke" min="0" max="5" step="0.1"><span class="hint">Pushes the pin down at rest: more fuel before boost.</span></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2><i class="sw sw-digi"></i>Digital map</h2>
+        <div class="seg" role="group" aria-label="Digital mode">
+          <button type="button" data-seg="digi-mode" data-value="clean">Clean</button>
+          <button type="button" data-seg="digi-mode" data-value="road">Road</button>
+          <button type="button" data-seg="digi-mode" data-value="tow">Tow</button>
+          <button type="button" data-seg="digi-mode" data-value="sport">Sport</button>
+          <button type="button" data-seg="digi-mode" data-value="custom" tabindex="-1">Custom</button>
+        </div>
+        <div class="fields">
+          <div class="field"><label for="d-lambda">Lambda floor</label><output id="d-lambda-out"></output><input type="range" id="d-lambda" min="1.05" max="1.8" step="0.01"><span class="hint">Never fuel richer than this for the air measured.</span></div>
+          <div class="field"><label for="d-qmax">Fuel ceiling</label><output id="d-qmax-out"></output><input type="range" id="d-qmax" min="40" max="67" step="1"><span class="hint">Torque limit, whatever the boost.</span></div>
+          <div class="field"><label for="d-egt">EGT limit</label><output id="d-egt-out"></output><input type="range" id="d-egt" min="550" max="800" step="5"><span class="hint">Fuel is pulled back to hold this.</span></div>
+          <div class="field"><label for="d-speed">Stepper speed</label><output id="d-speed-out"></output><input type="range" id="d-speed" min="3" max="60" step="1"><span class="hint">10 mm of travel; try a slow actuator.</span></div>
+          <div class="field"><label for="d-err">Pump calibration error</label><output id="d-err-out"></output><input type="range" id="d-err" min="-10" max="15" step="1"><span class="hint">Real pump against the controller's table. Lambda trim so far: <span class="num" id="trim">+0.0 %</span></span></div>
+        </div>
+        <label class="check"><input type="checkbox" id="d-trim-on" checked> Learn the error from the wideband (lambda trim)</label>
+        <div class="fields">
+          <div class="field"><label class="check" for="d-pmap"><input type="checkbox" id="d-pmap"> Pedal map</label><output id="d-pexp-out"></output><input type="range" id="d-pexp" min="0.6" max="2.5" step="0.1" aria-label="Pedal map progression"><span class="hint">The limit rises with pedal position. It matters most with the all-speed governor.</span></div>
+          <div class="field"><label class="check" for="d-spool"><input type="checkbox" id="d-spool"> Spool assist</label><output id="d-slam-out"></output><input type="range" id="d-slam" min="1.0" max="1.3" step="0.01" aria-label="Spool assist lambda"><span class="hint">A fast stab allows this richer lambda until boost arrives.</span></div>
+          <div class="field"><label for="d-stime">Assist time</label><output id="d-stime-out"></output><input type="range" id="d-stime" min="0.3" max="3" step="0.1"><span class="hint">It also ends at 80 % of the boost limit.</span></div>
+        </div>
+        <div class="seg" role="group" aria-label="Inject a fault">
+          <button type="button" data-seg="fault" data-value="none">No fault</button>
+          <button type="button" data-seg="fault" data-value="map">Boost sensor unplugged</button>
+          <button type="button" data-seg="fault" data-value="power">Stepper loses power</button>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2>Engine, both trucks</h2>
+        <div class="seg" role="group" aria-label="Turbo">
+          <button type="button" data-seg="turbo" data-value="t25">Stock T25</button>
+          <button type="button" data-seg="turbo" data-value="vnt">Turbo Technics VNT</button>
+        </div>
+        <div class="fields">
+          <div class="field"><label for="x-boost">Boost limit</label><output id="x-boost-out"></output><input type="range" id="x-boost" min="0.8" max="1.6" step="0.05"><span class="hint">Wastegate or vane setting. Allisport pre-sets your VNT to 1.25 bar. How early it spools is my estimate.</span></div>
+        </div>
+        <div class="seg" role="group" aria-label="Exhaust system">
+          <button type="button" data-seg="exhaust" data-value="stock">Factory exhaust</button>
+          <button type="button" data-seg="exhaust" data-value="delete">No centre silencer</button>
+          <button type="button" data-seg="exhaust" data-value="straight">Straight pipe</button>
+        </div>
+        <p class="hint">Yours runs straight through to the rear box. A freer exhaust is louder and rings more at the pipe's own tones, and in the model it is worth about 1 % of power: the back-pressure figures are assumed.</p>
+        <div class="seg" role="group" aria-label="Governor type">
+          <button type="button" data-seg="governor" data-value="minmax">Min-max governor</button>
+          <button type="button" data-seg="governor" data-value="allspeed">All-speed governor</button>
+        </div>
+        <p class="hint">The workshop manual says min-max: the pedal sets fuel. Your tuning guide describes all-speed: the pedal sets a speed, so part pedal runs onto the stop. Try Half pedal in 3rd both ways.</p>
+      </section>
+
+      <section class="section">
+        <h2>The limit each one draws</h2>
+        <div id="limit-map"></div>
+        <p class="hint">The stock pump can only draw one straight ramp between two flats. The digital limit follows the air actually in the cylinder, so it bends with speed, temperature and altitude. Move any slider and watch both lines.</p>
+      </section>
+    </div>
+
+    <section class="section">
+      <div class="section-head"><h2>Virtual dyno</h2><span class="hint">Full pedal, each speed held until boost and EGT settle, at the scenario's altitude.</span></div>
+      <div class="legend"><span><i class="sw sw-mech"></i>Stock pump: <span class="num" id="dyno-mech"></span></span><span><i class="sw sw-digi"></i>Digital: <span class="num" id="dyno-digi"></span></span></div>
+      <div class="grid-charts" id="dyno"></div>
+      <details><summary>Dyno table</summary>
+        <div class="scroll-x"><table id="dyno-table">
+          <thead><tr><th scope="col">rpm</th><th scope="col">N m stock</th><th scope="col">N m digital</th><th scope="col">kW stock</th><th scope="col">kW digital</th><th scope="col">mm&sup3; stock</th><th scope="col">mm&sup3; digital</th><th scope="col">&lambda; stock</th><th scope="col">&lambda; digital</th><th scope="col">EGT stock</th><th scope="col">EGT digital</th></tr></thead>
+          <tbody></tbody></table></div>
+      </details>
+    </section>
+
+    <section class="section">
+      <h3>What the model is, and is not</h3>
+      <div class="prose">
+        <p>The bench runs your turbo by default: Allisport's Turbo Technics variable-vane unit, whose vanes are moved by a boost-pressure actuator pre-set to 1.25 bar. How early it makes boost is my estimate; your boost gauge can correct it. The factory figures quoted here are for the stock T25 with the factory pump setting.</p>
+        <p>Both trucks are the same mean-value model: a 2495 cc engine with speed-density air, a turbo whose boost follows exhaust energy with a lag, a min-max governor, the pump's full-load stop, and a 1850 kg Defender 90 on 235/85R16 tyres. With the factory set-up it reproduces 266 N m at 1800 rpm, 82 to 83 kW around 4000 rpm, a 720 rpm idle, 135 km/h top speed, and about 10.6 L/100 km and 420 &deg;C EGT at a 100 km/h cruise, which match the factory figures and owners' reports.</p>
+        <p>The sound follows the method of Ange Yaghi's open-source <a href="https://github.com/ange-yaghi/engine-sim" target="_blank" rel="noopener">Engine Simulator</a> (MIT licence): each cylinder's exhaust pulse, with its own strength and timing, also modulates noise, and an impulse response gives the tone. Knock at each firing, the exhaust pipe and the turbo are added here. The exhaust is a 3.1 m pipe, closed at the turbine and open at the tail, so it rings at its own tones, which climb as the gas heats up; a silencer model then takes the top off. There are two listening positions, each with its own impulse response and balance, matched to the microphone you had there: the engine bay by the wheel well, and near the exhaust. With your exhaust selected and Air rush at 100 %, each sits within about 1 dB of its recording in the low, middle and high bands at idle and under load, and the clatter pulses as deeply as it does on the recording. The recordings carry a lot of steady air rush under load: it is there even in first gear at walking pace, so it is induction, turbo and gas flow more than wind. The bench plays it at half strength by default. The cabin position has no recording behind it: it is the engine-bay sound through a bulkhead that passes the low notes and loses about 7 dB per octave above 160 Hz, with wind and tyre noise that grow with road speed and more of the transfer-box whine. Your turbo's blade-pass tone sits at 15.5 to 16.6 kHz on the recording, too high for many ears and speakers, so a lower shaft whine is added with it. All of this was matched by measurement, not by ear.</p>
+        <p>What it cannot tell you is the real fuel quantity of your pump at each pin position, the real smoke of your injectors, or how hard the follower pushes on the pin. Those are assumptions here. Treat the differences between the two lines as the kind of behaviour to expect, not as predicted numbers.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- ====================================================== CONCEPT -->
+  <main class="view reading" id="view-concept" hidden>
+    <div class="two-col">
+      <section class="section prose">
+        <h2>What the top of the pump does today</h2>
+        <p>The governor decides how much fuel the pedal gets, up to a hard stop. The boost compensator (Bosch calls it the LDA) is the part that moves that stop: little fuel when there is no boost, more as the turbo delivers air.</p>
+        <div class="chain"><span>Boost on the diaphragm</span><b>&rarr;</b><span>pin and cone move down against the spring</span><b>&rarr;</b><span>follower slides in on the thinner cone</span><b>&rarr;</b><span>stop lever swivels</span><b>&rarr;</b><span>governor lever may travel further</span><b>&rarr;</b><span>more fuel per stroke</span></div>
+        <p>Each adjustment you turn by hand changes one feature of a single straight ramp of fuel against boost:</p>
+        <ul>
+          <li><strong>Star wheel</strong> (M17 &times; 1 nut under the spring): spring preload. It slides the ramp along the boost axis, about 0.06 to 0.1 bar per turn. It does not change the slope or the height.</li>
+          <li><strong>Pin rotation</strong>: the cone sits about 1 mm off-centre on the shaft, so turning the diaphragm moves the follower in or out at every boost level. Half a turn covers the whole range. Your bookmarked guide found its untouched pump about 100&deg; away from maximum.</li>
+          <li><strong>Smoke screw</strong> in the cover (Torx T27 and a 13 mm locknut under the cap): where the pin rests with no boost, so off-boost fuel. The guide's first step is 1&frac12; turns in.</li>
+          <li><strong>Max-fuel screw</strong> in the governor cover: shifts fuel at every boost level. The guide warns that even a fraction of a turn raises EGT sharply.</li>
+          <li><strong>Stroke spacer</strong>, the white washer in the well: how far the pin can travel, about 10 mm on a 300Tdi.</li>
+        </ul>
+        <p>That ramp only knows gauge boost. It does not know engine speed, charge temperature, altitude, exhaust temperature, or whether the fuel it allows is actually burning clean. All four adjustments also interact, which is why tuning it is done by smoke and feel.</p>
+      </section>
+
+      <section class="section prose">
+        <h2>The proposal</h2>
+        <p>Remove the cover, diaphragm, spring, star wheel and stop screw. Bolt an adapter to the same four cover screws. A linear stepper on the adapter drives a pin up and down in the stock bore, and the follower rides that pin exactly as before. The boost hose moves from the diaphragm to a pressure sensor.</p>
+        <ul>
+          <li><strong>One motor is enough.</strong> You pictured motorising the pin and the dial separately. The star wheel, pin rotation and smoke screw only exist to shape how a spring answers boost. Once the pin is placed directly, all of them become numbers in a table.</li>
+          <li><strong>A new pin, not the stock one.</strong> The stock pin is riveted to the diaphragm and its cone gives the follower a fixed 2 to 4 mm of travel (the sources disagree). A turned pin with a flat ramp, held against rotation, can be cut to whatever range the lever allows. Sibling pumps tolerate more than 5 mm.</li>
+          <li><strong>Back the max-fuel screw out.</strong> With the pin fully up the pump should give less fuel than you would ever want at full pedal. Then the controller can reduce fuel for thin air, hot exhaust or a fault, and the ramp provides everything above that.</li>
+          <li><strong>Hard stops at both ends.</strong> The highest fuel the motor can ever reach is set mechanically, at a quantity proven safe on the truck.</li>
+        </ul>
+        <p class="note">The chamber under the stock diaphragm is vented to the air, not filled with diesel, so the adapter needs a dust seal around the pin, not a fuel seal. Confirm this on your pump before relying on it.</p>
+      </section>
+    </div>
+
+    <div class="two-col">
+      <section class="section prose">
+        <h2>What the controller computes</h2>
+        <p>A hundred times a second it works out the most fuel it will allow, then turns that into a pin position through a calibration table.</p>
+        <ol>
+          <li><strong>Air per stroke</strong> from boost pressure, charge temperature and engine speed (speed-density, the same method petrol ECUs use).</li>
+          <li><strong>Smoke limit</strong>: fuel = air &divide; (14.5 &times; lambda floor). This is the diesel version of tuning to stoichiometric. You pick how close to the smoke edge to run: about 1.3 to 1.4 is the usual clean limit, 1.15 to 1.2 is where tuners accept haze. Your tuning guide sets the same goal by hand: the engine on the brink of smoke at full throttle, at every speed and boost.</li>
+          <li><strong>Torque ceiling</strong>: a flat cap for the clutch, gearbox and head gasket.</li>
+          <li><strong>EGT protection</strong>: as the probe nears the limit, fuel is pulled back and held there.</li>
+          <li><strong>Lambda trim</strong>: at full pedal the wideband shows what the pump really delivered. The controller slowly corrects its table, so wear and fuel temperature stop mattering.</li>
+          <li><strong>Pedal map</strong> (optional): the limit also rises with pedal position. If your governor is the all-speed type, part pedal otherwise runs straight onto the stop, and this gives the pedal back its progression.</li>
+          <li><strong>Spool assist</strong> (optional): a fast stab while the turbo is asleep allows a richer burst until boost arrives. On the bench it buys about 0.15 s on a third-gear pull for a visible puff, so it is off by default.</li>
+        </ol>
+        <p>The lowest of these wins. Modes such as Clean, Tow and Sport are just different floors and ceilings, switchable while driving. Bosch's own electronic VE pumps use the same structure: driver demand, a smoke limiter against air, and a torque limiter.</p>
+      </section>
+
+      <section class="section prose">
+        <h2>What it cannot do</h2>
+        <ul>
+          <li>It only moves the full-load stop. Below that stop the pedal and governor decide, as now. It will not change idle, cruise economy or part-throttle feel.</li>
+          <li>It cannot make boost arrive sooner than the exhaust can spin the turbo. At sea level, against a well set-up pump, the bench shows nearly the same acceleration with less smoke. The clear gains are on a mountain pass, on a long hot climb, and in being able to change the tune from the driver's seat.</li>
+          <li>It does not touch injection timing. The pump's advance stays hydraulic.</li>
+          <li>The fuel it thinks it is commanding is only as good as the calibration table, which is why the wideband matters.</li>
+        </ul>
+        <h3>Staged path</h3>
+        <ol>
+          <li><strong>Log first.</strong> Fit the sensors and a logger with the pump untouched. This alone replaces smoke-and-feel tuning with numbers.</li>
+          <li><strong>Pneumatic trim.</strong> A boost-control solenoid that bleeds the hose to the stock diaphragm can only take fuel away, for example at high EGT. It is cheap and keeps every stock fail-safe.</li>
+          <li><strong>Stepper head.</strong> The full concept on this page.</li>
+        </ol>
+      </section>
+    </div>
+
+    <div class="two-col">
+      <section class="section prose">
+        <h2>When something fails</h2>
+        <p>The stock compensator fails gently: if boost is lost, the spring lifts the pin to low fuel. A lead screw does not. It stays where it was when power went. Bosch's electronic pumps go further the other way: their actuator springs back to zero fuel and a separate valve shuts the engine off.</p>
+        <ul>
+          <li>The governor still holds idle and still cuts fuel at the top end, because it sits upstream of the stop. Bosch states the compensator only moves the full-load stop.</li>
+          <li>That protection has limits. Owners report a 3000 rpm idle from winding the stock stop screw too far in, and a runaway from the max-fuel screw fully in. So the travel the motor can reach must be capped mechanically inside the range you have tested.</li>
+          <li>Keep the stop solenoid as an independent shut-off, and let the controller drop it on overspeed.</li>
+          <li>A position sensor checks the pin went where it was sent. On any sensor fault the controller drives the pin up to the off-boost quantity and stays there. Try the two fault buttons on the bench.</li>
+        </ul>
+      </section>
+
+      <section class="section prose">
+        <h2>Has anyone built this?</h2>
+        <p>The research found no finished, documented build of a motor driving a VE boost pin. The nearest relatives:</p>
+        <ul>
+          <li>A 2012 Arduino forum project to replace the AFC diaphragm on a Cummins P7100 with a linear actuator reading boost, speed and EGT. The last readable post was at the parts-ordering stage.</li>
+          <li>vntlda, an open-source Arduino turbo controller, which can bleed the pressure the LDA sees at high EGT.</li>
+          <li>Power Driven Diesel's AFC Live, an in-cab pneumatic regulator between boost and the Cummins AFC.</li>
+          <li>Robot Cantina's Kubota diesel, with steppers on the boost valve and rack limiter.</li>
+          <li>Land Rover's own EDC 300Tdi, fitted to automatics from about 1996, with a different pump (R500) whose control collar is moved by an actuator. Owners now convert those back to mechanical because parts have run out.</li>
+        </ul>
+      </section>
+    </div>
+      <section class="section prose">
+      <h2>Why the pin, and not the other adjusters</h2>
+      <ul>
+        <li><strong>Max-fuel screw.</strong> It moves the same stop the pin moves, so a motor on it adds nothing the ramp pin cannot do. It also passes through a seal into the fuel-filled pump, has no natural end stop, and is the adjustment owners report raising the idle and causing runaways when wound in. Its best job is the opposite one: a fixed, locked ceiling that the motor can never exceed.</li>
+        <li><strong>Throttle lever.</strong> A motor on the governor's lever is cruise control or drive-by-wire. It can be done with a cable-pull actuator that can only add pedal and springs back, but it is a separate project with its own risk.</li>
+        <li><strong>Star wheel and smoke screw.</strong> They leave with the diaphragm.</li>
+      </ul>
+    </section>
+  </main>
+
+  <!-- ====================================================== SENSORS -->
+
+  <main class="view reading" id="view-sensors" hidden>
+    <section class="section prose">
+      <h2>From smoke and feel to numbers</h2>
+      <p>A petrol tuner watches lambda against 1.00. A diesel always runs lean, so the question becomes how close to the smoke edge you are at full load. A wideband after the turbo answers that directly. Add boost, charge temperature and speed and you can also compute the one figure the mechanical pump never shows you: fuel actually injected per stroke.</p>
+      <p class="num">fuel per stroke = air per stroke &divide; (14.5 &times; lambda)</p>
+    </section>
+    <section class="section">
+      <h2>Channels</h2>
+      <div class="scroll-x"><table>
+        <thead><tr><th scope="col">Channel</th><th scope="col">Sensor</th><th scope="col">Where</th><th scope="col">What it tells you</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Boost and charge temperature</th><td>3 bar absolute pressure sensor with built-in air temperature (Bosch 0 281 002 177 type, 0.2 to 3.0 bar, 0 to 5 V)</td><td>Intake manifold, after the intercooler</td><td>Air density in the cylinder. Absolute pressure also gives altitude at key-on.</td></tr>
+          <tr><th scope="row">Lambda</th><td>Bosch LSU 4.9 wideband with a controller that outputs over CAN (for example 14point7 Spartan 3: lambda at 50 Hz, range rescalable to 3.4)</td><td>Exhaust after the turbo</td><td>Distance from the smoke limit at full load. The sensor itself reads from 0.65 to free air. Before the turbo, back-pressure makes it read lean by a third or more.</td></tr>
+          <tr><th scope="row">EGT</th><td>Type K thermocouple and amplifier</td><td>Exhaust manifold before the turbo. Your EGR blanking plate position is a common spot.</td><td>Thermal load. Your tuning guide uses 720 &deg;C as the maximum. Other sources put the sustained ceiling near 700 &deg;C and damage above about 760 &deg;C. After the turbo reads 150 to 200 &deg;C lower. Your gauge and probe are already fitted: one logged pull of EGT with boost and engine speed would calibrate the weakest part of the bench.</td></tr>
+          <tr><th scope="row">Engine speed</th><td>Alternator W terminal, or a flywheel pickup as on the EDC engines</td><td>Alternator</td><td>About 21 pulses per engine rev on the factory pulleys. Yours has a different alternator, so count your own ratio.</td></tr>
+          <tr><th scope="row">Pedal</th><td>Rotary position sensor on the pump lever. EGR pumps (R509/1) carried one on a bolt-on plate.</td><td>Throttle lever</td><td>Whether the driver is asking for more than the limit, so the log can separate limited fuel from part throttle. How fast it moves can trigger a brief richer burst to spool the turbo, and its position can shape the limit like a modern pedal map.</td></tr>
+          <tr><th scope="row">Pin position</th><td>Linear Hall sensor and magnet, automotive grade (rated to 150 &deg;C)</td><td>Inside the digital head</td><td>Confirms the stepper did not lose steps.</td></tr>
+          <tr><th scope="row">Fuel and coolant temperature</th><td>Standard NTC senders</td><td>Fuel return, thermostat housing</td><td>Fuel density drifts the delivered mass; cold-engine limits.</td></tr>
+          <tr><th scope="row">Injection timing</th><td>Piezo clamp on the No. 1 injector pipe plus a TDC reference</td><td>Straight section of the pipe</td><td>Start of injection while running. The static setting is 1.54 mm plunger lift at TDC.</td></tr>
+          <tr><th scope="row">Exhaust back-pressure</th><td>Pressure sensor on a stand-off tube</td><td>Exhaust manifold</td><td>How hard the turbine is being driven compared with boost.</td></tr>
+          <tr><th scope="row">Road load</th><td>GPS and accelerometer</td><td>Cab</td><td>A road dyno: wheel power from mass, acceleration and speed. Coast-downs give drag.</td></tr>
+          <tr><th scope="row">Smoke</th><td>Camera and a black-and-white target board (your idea)</td><td>Board behind the tailpipe, camera looking across the plume</td><td>A relative smoke index for every frame: how far the plume washes out the contrast between the black and the white patches. Lock exposure and white balance, test at low road speed so the wake does not carry the plume away, and line the video up with the log by the engine note or by an LED the logger blinks in frame. Its job is to find, once, the lambda where your engine starts to haze; after that lambda holds the line. In-pipe opacity cells soot up and production soot sensors are not real time. The Smoke trace on the bench is an estimate from lambda, not a sensor.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+    <div class="two-col">
+      <section class="section prose">
+        <h2>What your truck already has</h2>
+        <p>From your repair log: a boost gauge, an EGT gauge with its probe, the Allisport intercooler, a blanked EGR, and the Fourby pin and ring in the pump. The EGT probe location and the boost take-off can be shared with the logger, so the first stage needs only the wideband, the pressure sensor, a speed signal and a pedal sensor.</p>
+        <p>The Fourby pin matters for the bench: the left-hand truck there is a generic hand-tuned pump, not yours. A logged pull will show where yours really sits.</p>
+      </section>
+      <section class="section prose">
+        <h2>Logging</h2>
+        <ul>
+          <li>20 to 50 samples a second is enough; the wideband controller sends 50.</li>
+          <li>Write CSV to a card for MegaLogViewer or a spreadsheet, and send the same frames over CAN to a phone dash such as RealDash.</li>
+          <li>The bench on the first tab mocks this up: the eight charts are the log, and Copy log as CSV gives the same columns a real logger would write.</li>
+          <li>Useful derived channels: air per stroke, fuel per stroke, estimated torque, fuel flow, and a count of seconds spent below the lambda floor.</li>
+        </ul>
+      </section>
+    </div>
+  </main>
+
+  <!-- ====================================================== BUILD -->
+  <main class="view reading" id="view-build" hidden>
+    <div class="two-col">
+      <section class="section prose">
+        <h2>The head, part by part</h2>
+        <ul>
+          <li><strong>Adapter</strong>: a turned or printed-then-machined flange that picks up the four cover screws and clamps a thin gasket where the 70 mm diaphragm rim sat.</li>
+          <li><strong>Ramp pin</strong>: 10 mm steel, flat ramp about 4 mm deep over 10 mm, same tip as stock so it runs in the blind bore.</li>
+          <li><strong>Carriage</strong>: a block on top of the pin that slides in a slot so the pin cannot turn, and carries the sensor magnet.</li>
+          <li><strong>Linear stepper</strong>: a size 11 captive unit is the starting candidate (published thrust up to about 90 N, steps from 0.003 to 0.05 mm, windings rated 130 &deg;C). 10 mm in a third of a second needs about 30 mm/s.</li>
+          <li><strong>Light spring</strong> under the carriage to take up screw backlash and bias the pin upward.</li>
+          <li><strong>Controller</strong> away from the heat, on the bulkhead.</li>
+        </ul>
+        <p class="note">Temperature is the open question for the motor. Of the actuators researched, only an automotive turbo actuator (Hella's universal unit, rated to 160 &deg;C with a built-in position sensor) has a published rating that covers a 90 to 110 &deg;C soak. It is rotary, so it would need a cam or lever onto the pin. A GM idle-air stepper is too slow.</p>
+      </section>
+      <section class="section prose">
+        <h2>Why your calipers come next</h2>
+        <p>Your pump is off the truck, so the measurements below take minutes. With them the adapter and pin can be drawn for real in Onshape, and the bench's guessed geometry can be replaced.</p>
+        <p>Two of them decide the whole design: how far the follower can travel before the lever runs out, and how hard you have to push the pin down with the throttle lever held open. The second sets the motor size.</p>
+      </section>
+    </div>
+
+    <section class="section">
+      <h2>From your bookmarks</h2>
+      <div class="scroll-x"><table>
+        <thead><tr><th scope="col">Bookmark</th><th scope="col">Read?</th><th scope="col">What it gave this project</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Tdi VE Adjust Rev. 2 (I. Petersen, 2004)</th><td>In full</td><td>The core document. Pin travel, cone size and offset, what each adjustment does to the fuel curve, the tuning order behind the Hand-tuned preset, the 720 &deg;C EGT limit, and the detail that the follower is only loaded when the throttle lever moves. Its boost-against-travel chart is the author's stated assumption, not a measurement.</td></tr>
+          <tr><th scope="row">Auto Express, How to give your TDI a boost</th><td>In full</td><td>The mechanism in words and the advice that the diaphragm chamber should be free of fuel and oil. No dimensions or settings.</td></tr>
+          <tr><th scope="row">300 Tdi engine overhaul manual</th><td>Searched</td><td>Mechanical overhaul only. The pump is held by three nuts on the timing cover plus a rear bracket, 25 N m. Nothing on pump internals, boost or fuelling.</td></tr>
+          <tr><th scope="row">Falcon Turbos hybrid 452055</th><td>In full</td><td>54 mm or 56 mm billet compressor with an 18 psi actuator. Both need the pump re-adjusted by hand. A limit computed from measured air would follow the extra air by itself, up to the fuel ceiling.</td></tr>
+          <tr><th scope="row">Defender2, air intake and fuel efficiency</th><td>Both pages</td><td>One owner's economy records (18 mpg rising to about 30 after an intercooler, hoses and pump work). No boost, temperature or EGT measurements.</td></tr>
+          <tr><th scope="row">Turbo Rebuild hybrid turbo pages (two)</th><td>Blocked</td><td>The site refused automated reading.</td></tr>
+          <tr><th scope="row">Two YouTube videos (pump timing with a dial gauge, fuel pump tune)</th><td>Titles only</td><td>Video content could not be read.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section class="section">
+      <h2>What is known, estimated and guessed</h2>
+      <div class="scroll-x"><table>
+        <thead><tr><th scope="col">Item</th><th scope="col">Working value</th><th scope="col">Basis</th><th scope="col">How to measure it</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Pump type</th><td class="num">VE4/11F2000R509</td><td><span class="tag m">published</span> 4 cylinders, 11 mm plunger, min-max governor, non-EGR</td><td>On the plate</td></tr>
+          <tr><th scope="row">Pin travel</th><td class="num">about 10 mm</td><td><span class="tag m">measured</span> in your bookmarked guide, on a 300Tdi pin marked 13H, to the nearest millimetre</td><td>Depth gauge on the pin, up against down</td></tr>
+          <tr><th scope="row">Cone</th><td class="num">9 to 5 mm, about 1 mm off-centre</td><td><span class="tag m">measured</span> approximate, same guide</td><td>Calipers at both ends, and across shaft and cone for the offset</td></tr>
+          <tr><th scope="row">Follower travel</th><td class="num">2 or 4 mm</td><td><span class="tag g">sources disagree</span> The guide's chart shows 4 mm. A 9 to 5 mm cone moves a follower on one side by 2 mm, and a Peugeot pin measured 2.0 to 2.25 mm. The bench uses 2 mm.</td><td>Dial gauge on the follower end while moving the pin. Measure this first.</td></tr>
+          <tr><th scope="row">Effect of turning the pin</th><td class="num">up to 1 mm of follower</td><td><span class="tag e">from the guide's chart</span> the same shift at every boost level. The bench uses a quarter of the cone travel.</td><td>Same dial gauge, pin turned half a turn</td></tr>
+          <tr><th scope="row">Governor type</th><td class="num">min-max</td><td><span class="tag g">sources disagree</span> The workshop manual says two-speed. The guide describes the pedal setting an engine speed. The bench uses min-max.</td><td>Hold a part pedal up a hill: does the pull stay constant, or the speed?</td></tr>
+          <tr><th scope="row">Follower can enter</th><td class="num">about 6 mm</td><td><span class="tag e">sibling pump</span></td><td>Pin out, push the follower in gently, measure</td></tr>
+          <tr><th scope="row">Pin shaft and bore</th><td class="num">about 10 mm</td><td><span class="tag e">photo estimate</span></td><td>Calipers and a bore gauge or drill shanks</td></tr>
+          <tr><th scope="row">Pin length below the plate</th><td class="num">47 to 50 mm</td><td><span class="tag e">photo estimate</span></td><td>Calipers</td></tr>
+          <tr><th scope="row">Diaphragm</th><td class="num">70 mm</td><td><span class="tag m">published</span> seller's measurement</td><td>Calipers; also the seat diameter in the housing</td></tr>
+          <tr><th scope="row">Star wheel thread</th><td class="num">M17 &times; 1.0</td><td><span class="tag m">measured</span> forum</td><td>Thread gauge. The sleeve may serve as a guide for the new pin.</td></tr>
+          <tr><th scope="row">Cover screws</th><td class="num">4, about 68 &times; 40 mm, M5</td><td><span class="tag e">photo estimate</span> thread is a guess</td><td>Centre distances both ways, thread gauge, usable depth</td></tr>
+          <tr><th scope="row">Tower height</th><td class="num">joint about 58 mm above the cover</td><td><span class="tag e">photo estimate</span></td><td>Also measure clearance above the pump on the engine</td></tr>
+          <tr><th scope="row">Spring</th><td class="num">10 to 20 N/mm</td><td><span class="tag g">derived</span> from diaphragm area and typical pressures</td><td>Kitchen scale and calipers</td></tr>
+          <tr><th scope="row">Force on the pin</th><td class="num">unknown</td><td><span class="tag g">not published</span> The guide notes the follower only bears on the cone when the throttle lever is moved. Released, a small screwdriver slides it.</td><td>Luggage scale pushing the pin down, throttle lever at idle and held open</td></tr>
+          <tr><th scope="row">Fuel per mm of follower</th><td class="num">about 10 mm&sup3;</td><td><span class="tag g">assumed</span> sized from a Volvo VE test plan</td><td>Pump test bench, or on the road from lambda and boost</td></tr>
+          <tr><th scope="row">Boost onset and full travel</th><td class="num">0.2 and 0.75 bar</td><td><span class="tag g">assumed</span> rule of thumb</td><td>Regulated air on the cover and a depth gauge</td></tr>
+          <tr><th scope="row">Is the lower chamber dry?</th><td class="num">expected dry</td><td><span class="tag e">from drawings</span> vent bore in the housing wall</td><td>Look for fuel under the diaphragm</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <div class="two-col">
+      <section class="section prose">
+        <h2>Reference photos</h2>
+        <ul>
+          <li><a href="https://www.dieselinjectionpartsonline.com/wp-content/uploads/2022/11/DSC0761-e1668440349492.jpg" target="_blank" rel="noopener">This exact pump in true side view</a>, the best image for overall size.</li>
+          <li><a href="https://www.dieselinjectionpartsonline.com/wp-content/uploads/2022/11/DSC0759-e1668440426679.jpg" target="_blank" rel="noopener">Same pump from the head end</a>, cover screw ears visible.</li>
+          <li><a href="https://images.autoexpress.co.uk/autoexpress/2017/09/147_958_640x470.jpg" target="_blank" rel="noopener">300Tdi with the cover off</a>: spring on the star wheel, white stroke spacer.</li>
+          <li><a href="https://images.autoexpress.co.uk/autoexpress/2017/09/147_959_640x470.jpg" target="_blank" rel="noopener">Stock diaphragm and cone beside an aftermarket pin</a>.</li>
+          <li><a href="https://images.autoexpress.co.uk/autoexpress/2017/09/147_963_640x470.jpg" target="_blank" rel="noopener">The well</a>: star wheel, detent clip, pin bore, four threaded holes.</li>
+          <li><a href="https://images.autoexpress.co.uk/autoexpress/2017/09/howitworks-02.jpg" target="_blank" rel="noopener">Labelled colour cross-section of the compensator</a>.</li>
+          <li><a href="https://injectionpumps.co.uk/wp-content/uploads/2018/11/Bosch-VE-Boost-Control-Exploded-Diagram.jpg" target="_blank" rel="noopener">Bosch numbered cross-section</a>, which confirms the cone is thin at the top.</li>
+          <li><a href="https://injectionpumps.co.uk/wp-content/uploads/2021/01/Bosch-VE-Boost-Control-Star-Wheel-1463349303.jpg" target="_blank" rel="noopener">Star wheel on its own</a>.</li>
+          <li><a href="https://forum.ih8mud.com/attachments/img_20170422_132558-webp.1445631/" target="_blank" rel="noopener">A VE copy laid out in parts</a>: pin, spring, threaded sleeve, follower, reverse lever.</li>
+        </ul>
+        <p class="hint">Links only. Nothing was copied into your project.</p>
+      </section>
+      <section class="section prose">
+        <h2>Sources</h2>
+        <ol class="sources">
+          <li><a href="https://injectionpumps.co.uk/pdf/bosch_ve_pumps.pdf" target="_blank" rel="noopener">Bosch technical instruction, VE distributor pumps</a> (compensator, governor, electronic version)</li>
+          <li><a href="https://www.legionlandrover.com/manuales/tdi%20tunning%20instructions" target="_blank" rel="noopener">I. Petersen, Tdi VE Adjust Rev. 2</a>, your bookmarked guide (pin travel, cone, star wheel, stop screw, tuning order)</li>
+          <li><a href="https://www.autoexpress.co.uk/land-rover/range-rover/100669/how-to-give-your-tdis-a-performance-boost-pictures" target="_blank" rel="noopener">Auto Express, Tdi boost pin gallery</a></li>
+          <li><a href="https://workshop-manuals.com/landrover/discovery300tdi/05_engine_tuning_data/information/300_tdi_engine/injection_pump/" target="_blank" rel="noopener">Land Rover workshop manual, injection pump data</a></li>
+          <li><a href="https://www.dieselinjectionpartsonline.com/product/bosch-ve-fuel-pump-0460414098/" target="_blank" rel="noopener">Pump listing for 0 460 414 098</a></li>
+          <li><a href="https://306oc.co.uk/forum/showthread.php?tid=131" target="_blank" rel="noopener">306oc, measured follower travel on a VE pin</a></li>
+          <li><a href="https://thosbryant.wordpress.com/2024/09/23/bosch-ve-diesel-injection-pump-calibration-test-with-lda-data-volvo-d24t-engine/" target="_blank" rel="noopener">Volvo D24T VE test plan with LDA data</a></li>
+          <li><a href="https://forum.arduino.cc/t/cummins-fuel-control/104802" target="_blank" rel="noopener">Arduino forum, Cummins fuel control with an actuator</a></li>
+          <li><a href="https://github.com/vanbcguy/vntlda" target="_blank" rel="noopener">vntlda</a> and <a href="https://www.dieselworldmag.com/diesel-technology/inside-afc-live/" target="_blank" rel="noopener">AFC Live</a> (pneumatic control)</li>
+          <li><a href="https://workshop-manuals.com/landrover/discovery300tdi/19_fuel_system_tdi/description_and_operation/operation_edc/" target="_blank" rel="noopener">Land Rover 300Tdi EDC description</a></li>
+          <li><a href="https://www.vag-technique.fr/ext_files/ssp/vw/SSP_153_Engine_1-9_ltr-TDI-Industrial_EN.pdf" target="_blank" rel="noopener">VW SSP 153</a> (electronic VE pump fail-safes)</li>
+          <li><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC7700508" target="_blank" rel="noopener">Wideband pressure error on a diesel</a></li>
+          <li><a href="https://www.hpacademy.com/courses/practical-diesel-tuning/required-sensors-exhaust-gas-temperature/" target="_blank" rel="noopener">HP Academy, diesel EGT limits</a></li>
+          <li><a href="https://dieselnet.com/tech/sensors_soot.php" target="_blank" rel="noopener">DieselNet, soot sensors</a></li>
+          <li><a href="https://www.defender2.net/forum/post485668.html" target="_blank" rel="noopener">Defender2, W terminal pulses</a></li>
+          <li><a href="https://forum.ih8mud.com/threads/guide-to-tuning-your-1hd-t-or-1hd-ft-or-ve-rotary-injection-pump.1303044/" target="_blank" rel="noopener">ih8mud VE tuning guide</a> (runaway warning)</li>
+          <li><a href="https://www.autoexpress.co.uk/land-rover/range-rover/100672/how-to-give-your-tdi-a-boost" target="_blank" rel="noopener">Auto Express, How to give your TDI a boost</a>, <a href="https://www.legionlandrover.com/manuales/300%20tdi%20overhaul%20manual.pdf" target="_blank" rel="noopener">300 Tdi overhaul manual</a> and <a href="https://falconturbos.com/product/land-rover-300tdi-452055-upgrade-turbo/" target="_blank" rel="noopener">Falcon Turbos 452055 hybrid</a> (your bookmarks)</li>
+          <li><a href="https://www.allisport.com/shop/performance-products/vgthybrid-turbos/allisport-land-rover-300-tdi-vnt-turbo-direct-replacement-turbocharger/" target="_blank" rel="noopener">Allisport 300 Tdi VGT turbocharger</a> (your turbo: boost-operated vanes, 1.25 bar pre-set)</li>
+          <li><a href="https://www.haydonkerkpittman.com/products/linear-actuators/hybrid-stepper/size-11" target="_blank" rel="noopener">Size 11 linear stepper</a> and <a href="https://www.hella.com/microsite-electronics/en/Products/Universal-Turbo-Actuator-4905/" target="_blank" rel="noopener">Hella turbo actuator</a></li>
+        </ol>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="sim.js"></script>
+<script src="view3d.js"></script>
+<script src="track.js"></script>
+<script src="drive.js"></script>
+<script src="ir.js"></script>
+<script src="voice.js"></script>
+<script src="idle.js"></script>
+<script src="audio.js"></script>
+<script src="app.js"></script>

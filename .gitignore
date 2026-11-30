@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.f32
+track_dump.json
+track_map.png
+.DS_Store
+Thumbs.db
