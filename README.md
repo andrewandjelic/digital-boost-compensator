@@ -129,9 +129,10 @@ hold, where the stock pump keeps fuelling. In words:
   nearly the same acceleration with less smoke. The clear gains are in thin air, on long hot climbs
   and in being able to change the tune.
 - **It fails less gently than a spring.** If boost is lost, the stock spring lifts the pin to low
-  fuel. A lead screw stays where it was when power went. The design answers this with hard
-  mechanical stops at both ends, a position sensor on the pin, a max-fuel screw set as a fixed
-  ceiling, and the stop solenoid kept as an independent shut-off. None of that has been tested.
+  fuel. A fine lead screw stays where it was when power went, and whether a spring can push back
+  the coarse one now proposed is not known. The design answers this with hard mechanical stops at
+  both ends, a position sensor on the pin, a max-fuel screw set as a fixed ceiling, and the stop
+  solenoid kept as an independent shut-off. None of that has been tested.
 - **Heat.** The motor sits on the pump, in a 90 to 110 &deg;C soak. Of the actuators looked at so far,
   only one automotive unit has a published rating that covers it.
 - **It is only as good as its calibration.** The fuel the controller thinks it commands comes from a
@@ -179,6 +180,9 @@ between dry and wet.
 Before any of that: measure the real pump. The list is on the page under "Build and measure". The
 two measurements that decide the design are how far the follower can travel before the lever runs
 out, and the force needed to push the pin down with the throttle lever held open.
+
+A first parts list for the logger, the controller box and a bench actuator, with what still has to
+be measured before the head itself can be ordered, is in [build-parts.md](build-parts.md).
 
 The page's other tabs go deeper: how the compensator works and what each adjuster does, the full
 sensor plan, what is known against what is guessed, and the sources.
