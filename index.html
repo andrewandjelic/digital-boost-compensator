@@ -378,12 +378,13 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
           <button type="button" data-seg="mech-preset" data-value="tuned">Hand-tuned</button>
           <button type="button" data-seg="mech-preset" data-value="custom" tabindex="-1">Custom</button>
         </div>
-        <p class="hint">Factory is the pump as your bookmarked tuning guide found one, with the pin about 100&deg; from maximum. Hand-tuned follows that guide's recipe: pin at maximum, stop screw 1&frac12; turns in, a softer star wheel, and the max-fuel screw up a touch.</p>
+        <p class="hint">Factory follows Bosch's own test sheet for this pump number (fuel with and without boost, the 7 mm of pin travel, where the governor cuts in), with the pin about 100&deg; from maximum as your bookmarked tuning guide found one. Hand-tuned follows that guide's recipe: pin at maximum, stop screw 1&frac12; turns in, a softer star wheel, and the max-fuel screw up a touch.</p>
         <div class="fields">
-          <div class="field"><label for="m-qbase">Max-fuel screw</label><output id="m-qbase-out"></output><input type="range" id="m-qbase" min="30" max="46" step="0.5"><span class="hint">Moves the whole curve up or down.</span></div>
+          <div class="field"><label for="m-qbase">Max-fuel screw</label><output id="m-qbase-out"></output><input type="range" id="m-qbase" min="30" max="46" step="0.1"><span class="hint">Moves the whole curve up or down.</span></div>
           <div class="field"><label for="m-rot">Pin rotation</label><output id="m-rot-out"></output><input type="range" id="m-rot" min="0" max="180" step="5"><span class="hint">The cone sits off-centre: turning it shifts fuel at every boost level.</span></div>
           <div class="field"><label for="m-star">Star wheel</label><output id="m-star-out"></output><input type="range" id="m-star" min="-2" max="3" step="0.25"><span class="hint">Spring preload: slides the curve sideways along boost.</span></div>
           <div class="field"><label for="m-smoke">Smoke screw</label><output id="m-smoke-out"></output><input type="range" id="m-smoke" min="0" max="5" step="0.1"><span class="hint">Pushes the pin down at rest: more fuel before boost.</span></div>
+          <div class="field"><label for="m-stroke">Stroke spacer</label><output id="m-stroke-out"></output><input type="range" id="m-stroke" min="7" max="10" step="0.1"><span class="hint">The nylon ring under the diaphragm. A thinner one lets the pin travel further: more fuel at full boost.</span></div>
         </div>
       </section>
 
@@ -398,7 +399,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
         </div>
         <div class="fields">
           <div class="field"><label for="d-lambda">Lambda floor</label><output id="d-lambda-out"></output><input type="range" id="d-lambda" min="1.05" max="1.8" step="0.01"><span class="hint">Never fuel richer than this for the air measured.</span></div>
-          <div class="field"><label for="d-qmax">Fuel ceiling</label><output id="d-qmax-out"></output><input type="range" id="d-qmax" min="40" max="67" step="1"><span class="hint">Torque limit, whatever the boost.</span></div>
+          <div class="field"><label for="d-qmax">Fuel ceiling</label><output id="d-qmax-out"></output><input type="range" id="d-qmax" min="45" max="84" step="1"><span class="hint">Torque limit, whatever the boost.</span></div>
           <div class="field"><label for="d-egt">EGT limit</label><output id="d-egt-out"></output><input type="range" id="d-egt" min="550" max="800" step="5"><span class="hint">Fuel is pulled back to hold this.</span></div>
           <div class="field"><label for="d-speed">Stepper speed</label><output id="d-speed-out"></output><input type="range" id="d-speed" min="3" max="60" step="1"><span class="hint">10 mm of travel; try a slow actuator.</span></div>
           <div class="field"><label for="d-err">Pump calibration error</label><output id="d-err-out"></output><input type="range" id="d-err" min="-10" max="15" step="1"><span class="hint">Real pump against the controller's table. Lambda trim so far: <span class="num" id="trim">+0.0 %</span></span></div>
@@ -465,9 +466,10 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
       <h3>What the model is, and is not</h3>
       <div class="prose">
         <p>The bench runs your turbo by default: Allisport's Turbo Technics variable-vane unit, whose vanes are moved by a boost-pressure actuator pre-set to 1.25 bar. How early it makes boost is my estimate; your boost gauge can correct it. The factory figures quoted here are for the stock T25 with the factory pump setting.</p>
-        <p>Both trucks are the same mean-value model: a 2495 cc engine with speed-density air, a turbo whose boost follows exhaust energy with a lag, a min-max governor, the pump's full-load stop, and a 1850 kg Defender 90 on 235/85R16 tyres. With the factory set-up it reproduces 266 N m at 1800 rpm, 82 to 83 kW around 4000 rpm, a 720 rpm idle, 135 km/h top speed, and about 10.6 L/100 km and 420 &deg;C EGT at a 100 km/h cruise, which match the factory figures and owners' reports.</p>
+        <p>Both trucks are the same mean-value model: a 2495 cc engine with speed-density air, a turbo whose boost follows exhaust energy with a lag, a min-max governor, the pump's full-load stop, and a 1850 kg Defender 90 on 235/85R16 tyres. With the factory set-up it reproduces 266 N m at 1800 rpm, 83 kW at 4000 rpm, a 720 rpm idle, 135 km/h top speed, and about 10.6 L/100 km and 420 &deg;C EGT at a 100 km/h cruise, which match the factory figures and owners' reports.</p>
+        <p>The stock pump follows Bosch's test sheet for your pump number, 0 460 414 098: 36 to 37 mm&sup3; a stroke with no boost, 51 to 52 at 0.3 bar, 66.5 to 67.5 at full boost, a pin travel of 7.0 mm, and a governor that starts to cut at about 4080 rpm. Those are test-bench figures. Taken whole at high revs they would need more fuel than the factory power can account for, so the model lets a falling share of the bench quantity do work as speed rises (all of it at 1800 rpm, 82 % at 4000). That share is fitted, not measured: one logged full-throttle pull with lambda, boost and EGT would pin it down.</p>
         <p>The sound follows the method of Ange Yaghi's open-source <a href="https://github.com/ange-yaghi/engine-sim" target="_blank" rel="noopener">Engine Simulator</a> (MIT licence): each cylinder's exhaust pulse, with its own strength and timing, also modulates noise, and an impulse response gives the tone. Knock at each firing, the exhaust pipe and the turbo are added here. The exhaust is a 3.1 m pipe, closed at the turbine and open at the tail, so it rings at its own tones, which climb as the gas heats up; a silencer model then takes the top off. There are two listening positions, each with its own impulse response and balance, matched to the microphone you had there: the engine bay by the wheel well, and near the exhaust. With your exhaust selected and Air rush at 100 %, each sits within about 1 dB of its recording in the low, middle and high bands at idle and under load, and the clatter pulses as deeply as it does on the recording. The recordings carry a lot of steady air rush under load: it is there even in first gear at walking pace, so it is induction, turbo and gas flow more than wind. The bench plays it at half strength by default. The cabin position has no recording behind it: it is the engine-bay sound through a bulkhead that passes the low notes and loses about 7 dB per octave above 160 Hz, with wind and tyre noise that grow with road speed and more of the transfer-box whine. Your turbo's blade-pass tone sits at 15.5 to 16.6 kHz on the recording, too high for many ears and speakers, so a lower shaft whine is added with it. All of this was matched by measurement, not by ear.</p>
-        <p>What it cannot tell you is the real fuel quantity of your pump at each pin position, the real smoke of your injectors, or how hard the follower pushes on the pin. Those are assumptions here. Treat the differences between the two lines as the kind of behaviour to expect, not as predicted numbers.</p>
+        <p>What it cannot tell you is the fuel your own pump gives as it is set today (the Hand-tuned set-up is a generic recipe, not your Fourby pin), how much of the bench quantity reaches the cylinders at speed, the real smoke of your injectors, or how hard the follower pushes on the pin. Those are assumptions here. Treat the differences between the two lines as the kind of behaviour to expect, not as predicted numbers.</p>
       </div>
     </section>
   </main>
@@ -485,7 +487,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
           <li><strong>Pin rotation</strong>: the cone sits about 1 mm off-centre on the shaft, so turning the diaphragm moves the follower in or out at every boost level. Half a turn covers the whole range. Your bookmarked guide found its untouched pump about 100&deg; away from maximum.</li>
           <li><strong>Smoke screw</strong> in the cover (Torx T27 and a 13 mm locknut under the cap): where the pin rests with no boost, so off-boost fuel. The guide's first step is 1&frac12; turns in.</li>
           <li><strong>Max-fuel screw</strong> in the governor cover: shifts fuel at every boost level. The guide warns that even a fraction of a turn raises EGT sharply.</li>
-          <li><strong>Stroke spacer</strong>, the white washer in the well: how far the pin can travel, about 10 mm on a 300Tdi.</li>
+          <li><strong>Stroke spacer</strong>, the white nylon ring under the diaphragm: how far the pin can travel. Bosch's sheet for this pump asks for 7.0 mm, and the builder picks the ring's height to give it (the gap measured at rest, less the stroke). Tuners thin it for more travel and more fuel at full boost; with none the pin can use about 10 mm.</li>
         </ul>
         <p>That ramp only knows gauge boost. It does not know engine speed, charge temperature, altitude, exhaust temperature, or whether the fuel it allows is actually burning clean. All four adjustments also interact, which is why tuning it is done by smoke and feel.</p>
       </section>
@@ -622,7 +624,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
         <h2>The head, part by part</h2>
         <ul>
           <li><strong>Adapter</strong>: a turned or printed-then-machined flange that picks up the four cover screws and clamps a thin gasket where the 70 mm diaphragm rim sat.</li>
-          <li><strong>Ramp pin</strong>: 10 mm steel, flat ramp about 4 mm deep over 10 mm, same tip as stock so it runs in the blind bore.</li>
+          <li><strong>Ramp pin</strong>: 10 mm steel, flat ramp about 3 mm deep over 10 mm, same tip as stock so it runs in the blind bore.</li>
           <li><strong>Carriage</strong>: a block on top of the pin that slides in a slot so the pin cannot turn, and carries the sensor magnet.</li>
           <li><strong>Linear stepper</strong>: a size 11 captive unit is the starting candidate (published thrust up to about 90 N, steps from 0.003 to 0.05 mm, windings rated 130 &deg;C). 10 mm in a third of a second needs about 30 mm/s.</li>
           <li><strong>Light spring</strong> under the carriage to take up screw backlash and bias the pin upward.</li>
@@ -649,6 +651,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
           <tr><th scope="row">Defender2, air intake and fuel efficiency</th><td>Both pages</td><td>One owner's economy records (18 mpg rising to about 30 after an intercooler, hoses and pump work). No boost, temperature or EGT measurements.</td></tr>
           <tr><th scope="row">Turbo Rebuild hybrid turbo pages (two)</th><td>Blocked</td><td>The site refused automated reading.</td></tr>
           <tr><th scope="row">Two YouTube videos (pump timing with a dial gauge, fuel pump tune)</th><td>Titles only</td><td>Video content could not be read.</td></tr>
+          <tr><th scope="row">CarJunkeez, 300TDI and 200TDI injector pump modification (the video you sent)</th><td>Transcript</td><td>A common tune in words: the pin turned to its steepest side, about 2 mm sanded off the nylon spacer for more pin travel, and the star wheel turned about three quarters of a turn. It confirms what the spacer is for.</td></tr>
         </tbody>
       </table></div>
     </section>
@@ -659,7 +662,11 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
         <thead><tr><th scope="col">Item</th><th scope="col">Working value</th><th scope="col">Basis</th><th scope="col">How to measure it</th></tr></thead>
         <tbody>
           <tr><th scope="row">Pump type</th><td class="num">VE4/11F2000R509</td><td><span class="tag m">published</span> 4 cylinders, 11 mm plunger, min-max governor, non-EGR</td><td>On the plate</td></tr>
-          <tr><th scope="row">Pin travel</th><td class="num">about 10 mm</td><td><span class="tag m">measured</span> in your bookmarked guide, on a 300Tdi pin marked 13H, to the nearest millimetre</td><td>Depth gauge on the pin, up against down</td></tr>
+          <tr><th scope="row">Pin travel</th><td class="num">7.0 mm between the stops, on a cone about 10 mm long</td><td><span class="tag m">published</span> Bosch's test sheet for this pump gives the travel (LDA stroke) as 7.0 mm; the nylon spacer is picked to give it. Your bookmarked guide measured about 10 mm on a 300Tdi pin marked 13H.</td><td>Depth gauge on the pin, up against down, with and without the spacer</td></tr>
+          <tr><th scope="row">Factory fuel on a test bench</th><td class="num">36 to 37 mm&sup3; with no boost, 51 to 52 at 0.3 bar, 66.5 to 67.5 at full boost</td><td><span class="tag m">published</span> Bosch test sheet, edition 02.94, at 1000, 1600 and 2800 engine rpm. It stays at 64 to 68 up to 4000 rpm.</td><td>A pump shop's test bench</td></tr>
+          <tr><th scope="row">Governor cut</th><td class="num">from about 4080 rpm</td><td><span class="tag m">published</span> same sheet: 64 to 68 mm&sup3; at 4000 rpm, 55 to 59 at 4200, 7 to 17 at 4800, none by 5200</td><td>Rev counter, free revving</td></tr>
+          <tr><th scope="row">Static timing</th><td class="num">1.54 mm plunger lift at TDC</td><td><span class="tag m">published</span> same sheet</td><td>Dial gauge in the back of the pump</td></tr>
+          <tr><th scope="row">Share of the bench fuel that works at speed</th><td class="num">all of it at 1800 rpm, 82 % at 4000</td><td><span class="tag g">assumed</span> fitted so the factory torque and power still come out</td><td>A logged full-throttle pull: lambda, boost and EGT</td></tr>
           <tr><th scope="row">Cone</th><td class="num">9 to 5 mm, about 1 mm off-centre</td><td><span class="tag m">measured</span> approximate, same guide</td><td>Calipers at both ends, and across shaft and cone for the offset</td></tr>
           <tr><th scope="row">Follower travel</th><td class="num">2 or 4 mm</td><td><span class="tag g">sources disagree</span> The guide's chart shows 4 mm. A 9 to 5 mm cone moves a follower on one side by 2 mm, and a Peugeot pin measured 2.0 to 2.25 mm. The bench uses 2 mm.</td><td>Dial gauge on the follower end while moving the pin. Measure this first.</td></tr>
           <tr><th scope="row">Effect of turning the pin</th><td class="num">up to 1 mm of follower</td><td><span class="tag e">from the guide's chart</span> the same shift at every boost level. The bench uses a quarter of the cone travel.</td><td>Same dial gauge, pin turned half a turn</td></tr>
@@ -671,10 +678,10 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
           <tr><th scope="row">Star wheel thread</th><td class="num">M17 &times; 1.0</td><td><span class="tag m">measured</span> forum</td><td>Thread gauge. The sleeve may serve as a guide for the new pin.</td></tr>
           <tr><th scope="row">Cover screws</th><td class="num">4, about 68 &times; 40 mm, M5</td><td><span class="tag e">photo estimate</span> thread is a guess</td><td>Centre distances both ways, thread gauge, usable depth</td></tr>
           <tr><th scope="row">Tower height</th><td class="num">joint about 58 mm above the cover</td><td><span class="tag e">photo estimate</span></td><td>Also measure clearance above the pump on the engine</td></tr>
-          <tr><th scope="row">Spring</th><td class="num">10 to 20 N/mm</td><td><span class="tag g">derived</span> from diaphragm area and typical pressures</td><td>Kitchen scale and calipers</td></tr>
+          <tr><th scope="row">Spring</th><td class="num">about 11 N/mm</td><td><span class="tag g">derived</span> from the diaphragm area and the one point Bosch's sheet gives (the pin about half way down at 0.3 bar)</td><td>Kitchen scale and calipers</td></tr>
           <tr><th scope="row">Force on the pin</th><td class="num">unknown</td><td><span class="tag g">not published</span> The guide notes the follower only bears on the cone when the throttle lever is moved. Released, a small screwdriver slides it.</td><td>Luggage scale pushing the pin down, throttle lever at idle and held open</td></tr>
-          <tr><th scope="row">Fuel per mm of follower</th><td class="num">about 10 mm&sup3;</td><td><span class="tag g">assumed</span> sized from a Volvo VE test plan</td><td>Pump test bench, or on the road from lambda and boost</td></tr>
-          <tr><th scope="row">Boost onset and full travel</th><td class="num">0.2 and 0.75 bar</td><td><span class="tag g">assumed</span> rule of thumb</td><td>Regulated air on the cover and a depth gauge</td></tr>
+          <tr><th scope="row">Fuel per mm of follower</th><td class="num">about 18 mm&sup3; if the cone is 2 mm deep, 9 if it is 4</td><td><span class="tag e">derived</span> Bosch's sheet fixes the fuel gained over the 7 mm of pin travel (about 26 mm&sup3; at one speed); how far the follower moves over that travel is the unresolved figure above</td><td>Dial gauge on the follower, then the sheet's figures do the rest</td></tr>
+          <tr><th scope="row">Boost onset and full travel</th><td class="num">0.1 and 0.48 bar</td><td><span class="tag g">part assumed</span> the sheet gives one point (half travel at 0.3 bar); the onset is a guess</td><td>Regulated air on the cover and a depth gauge</td></tr>
           <tr><th scope="row">Is the lower chamber dry?</th><td class="num">expected dry</td><td><span class="tag e">from drawings</span> vent bore in the housing wall</td><td>Look for fuel under the diaphragm</td></tr>
         </tbody>
       </table></div>
@@ -700,6 +707,9 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
         <h2>Sources</h2>
         <ol class="sources">
           <li><a href="https://injectionpumps.co.uk/pdf/bosch_ve_pumps.pdf" target="_blank" rel="noopener">Bosch technical instruction, VE distributor pumps</a> (compensator, governor, electronic version)</li>
+          <li><a href="https://archive.org/details/warchive/WP-115/page/HO3/mode/1up?q=%220+460+414+098%22" target="_blank" rel="noopener">Bosch test-specification sheet for 0 460 414 098</a>, sheet "Rover", edition 02.94 (fuel at each test point, 7.0 mm compensator stroke, governor cut, 1.54 mm timing)</li>
+          <li><a href="https://archive.org/stream/warchive/W-460_100_djvu.txt" target="_blank" rel="noopener">Bosch repair instructions for VE pumps</a>, section 12.3.6 (the compensator stroke is set by the height of the spacer: the gap measured, less the stroke on the test sheet)</li>
+          <li><a href="https://www.youtube.com/watch?v=J48oKXupmmk" target="_blank" rel="noopener">CarJunkeez, 300TDI and 200TDI injector pump modification</a> (the spacer thinned for more pin travel)</li>
           <li><a href="https://www.legionlandrover.com/manuales/tdi%20tunning%20instructions" target="_blank" rel="noopener">I. Petersen, Tdi VE Adjust Rev. 2</a>, your bookmarked guide (pin travel, cone, star wheel, stop screw, tuning order)</li>
           <li><a href="https://www.autoexpress.co.uk/land-rover/range-rover/100669/how-to-give-your-tdis-a-performance-boost-pictures" target="_blank" rel="noopener">Auto Express, Tdi boost pin gallery</a></li>
           <li><a href="https://workshop-manuals.com/landrover/discovery300tdi/05_engine_tuning_data/information/300_tdi_engine/injection_pump/" target="_blank" rel="noopener">Land Rover workshop manual, injection pump data</a></li>
@@ -725,7 +735,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="sim.js?v=1796017621"></script>
+<script src="sim.js?v=1796043213"></script>
 <script src="view3d.js?v=1795989633"></script>
 <script src="track.js?v=1796014114"></script>
 <script src="chassis.js?v=1796016056"></script>
@@ -734,7 +744,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
 <script src="voice.js?v=1795999472"></script>
 <script src="idle.js?v=1796000070"></script>
 <script src="audio.js?v=1796014281"></script>
-<script src="app.js?v=1796017561"></script>
+<script src="app.js?v=1796043308"></script>
 
 </body>
 </html>

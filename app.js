@@ -137,7 +137,7 @@
   const fLam = (v) => (v > 9.9 ? '>10' : v.toFixed(2));
   const STRIPS = [
     { key: 'boost', title: 'Boost', unit: 'bar', min: 0, max: 1.6, fmt: f2 },
-    { key: 'q', title: 'Fuel per stroke', unit: 'mm³', min: 0, max: 75, fmt: f1 },
+    { key: 'q', title: 'Fuel per stroke', unit: 'mm³', min: 0, max: 90, fmt: f1 },
     { key: 'lambda', title: 'Lambda', unit: 'air excess', min: 1, max: 3, fmt: fLam, threshold: { value: 1.3, label: 'smoke starts below', below: true } },
     { key: 'opacity', title: 'Smoke', unit: '%, estimated from lambda', min: 0, max: 100, fmt: f0, threshold: { value: 15, label: 'visible above' } },
     { key: 'egt', title: 'EGT before turbo (500 °C is 932 °F)', unit: '°C', min: 100, max: 900, fmt: f0, threshold: { value: () => world.cfg.digi.egtLimit, label: 'digital limit' } },
@@ -199,7 +199,7 @@
 
   // ---------- fuel limit against boost ----------
   const mapChart = new Chart($('limit-map'), {
-    title: 'Full-load limit', unit: 'mm³ at 2000 rpm, against boost in bar', min: 20, max: 75, fmt: f1,
+    title: 'Full-load limit', unit: 'mm³ at 2000 rpm, against boost in bar', min: 20, max: 90, fmt: f1,
     xFmt: (v) => v.toFixed(1), onHover: (x) => { hoverBoost = x; dirty = true; },
   });
   let hoverBoost = null;
@@ -261,7 +261,7 @@
   function pushHardware() {
     if (!view) return;
     view.setHardware({
-      mech: { depth: S.PUMP.coneDepth, ecc: S.PUMP.eccShift / 2, stroke: S.PUMP.stroke, pinRot: world.cfg.mech.pinRot },
+      mech: { depth: S.hwDepth(world.cfg.mech), ecc: S.PUMP.eccShift / 2, stroke: S.hwStroke(world.cfg.mech), pinRot: world.cfg.mech.pinRot },
       digi: { depth: world.cfg.digi.depth, stroke: world.cfg.digi.stroke },
     });
   }
@@ -398,6 +398,8 @@
     bindRange('m-rot', () => cm.pinRot, (v) => { cm.pinRot = v; }, (v) => v.toFixed(0) + '° from maximum, follower +' + S.rotationShift(v).toFixed(2) + ' mm', customMech),
     bindRange('m-star', () => cm.starTurns, (v) => { cm.starTurns = v; }, (v) => (v > 0 ? '+' : '') + v.toFixed(2) + ' turns softer', customMech),
     bindRange('m-smoke', () => cm.restStop, (v) => { cm.restStop = v; }, (v) => v.toFixed(1) + ' mm pre-travel', customMech),
+    bindRange('m-stroke', () => cm.stroke, (v) => { cm.stroke = v; },
+      (v) => v.toFixed(1) + ' mm of pin travel' + (v < 7.05 ? ', as Bosch sets it' : v > 9.95 ? ', no spacer' : ', spacer ' + (v - 7).toFixed(1) + ' mm thinner'), customMech),
     bindRange('d-lambda', () => cd.lambdaMin, (v) => { cd.lambdaMin = v; }, (v) => v.toFixed(2), customMode),
     bindRange('d-qmax', () => cd.qMax, (v) => { cd.qMax = v; }, (v) => v.toFixed(0) + ' mm³', customMode),
     bindRange('d-egt', () => cd.egtLimit, (v) => { cd.egtLimit = v; }, (v) => v.toFixed(0) + ' °C (' + (v * 1.8 + 32).toFixed(0) + ' °F)', customMode),

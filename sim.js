@@ -42,18 +42,40 @@
   const VE_V = [0.80, 0.84, 0.88, 0.90, 0.90, 0.885, 0.86, 0.825, 0.77];
   const ETA_N = [600, 1000, 1800, 2500, 3500, 4000, 4600];
   const ETA_V = [0.41, 0.435, 0.455, 0.45, 0.44, 0.43, 0.415];
-  // How the delivered quantity at a fixed collar stop changes with speed (pump characteristic)
-  const QN_N = [600, 1000, 1400, 1800, 2400, 3000, 3600, 4000, 4600];
-  const QN_V = [0.90, 0.95, 0.99, 1.00, 0.98, 0.95, 0.91, 0.875, 0.84];
+  // How the delivered quantity at a fixed collar stop changes with speed, as a test bench measures it.
+  // MEASURED from Bosch's test-specification sheet for this pump (0 460 414 098, VE4/11F2000R509,
+  // sheet "Rover", edition 02.94), full load with 1000 hPa on the compensator: 61.6 to 66.6 at
+  // 1800 engine rpm, 66.5 to 67.5 at 2800, 64 to 68 at 4000 (the sheet gives pump speeds, half of
+  // these). Below 1800 the sheet has no full-load figure: ASSUMED.
+  const QN_N = [600, 1000, 1400, 1800, 2400, 2800, 3400, 4000, 4600];
+  const QN_V = [0.90, 0.95, 0.985, 1.00, 1.03, 1.045, 1.04, 1.03, 1.02];
+  // Share of the bench quantity that does useful work in the engine as speed rises. ASSUMED, fitted
+  // so the factory set-up still gives the published torque curve (265 N m at 1800, 83 kW at 4000):
+  // with the bench quantities taken whole the engine would need 320 g/kWh at rated power and an
+  // exhaust far hotter than a stock engine shows. Whether the missing fuel is not delivered through
+  // real injectors at speed or burns too late to count is not known; the model treats it as not
+  // delivered. A logged full-throttle pull (lambda, boost, EGT) would settle it.
+  const EN_N = [1800, 2000, 2400, 2800, 3200, 3600, 4000, 4600];
+  const EN_V = [1.00, 0.975, 0.937, 0.90, 0.875, 0.848, 0.816, 0.79];
 
   const volEff = (rpm) => interp(VE_N, VE_V, rpm);
   const etaInd = (rpm) => interp(ETA_N, ETA_V, rpm);
-  const pumpSpeedFactor = (rpm) => interp(QN_N, QN_V, rpm);
+  const benchSpeedFactor = (rpm) => interp(QN_N, QN_V, rpm);
+  const engineShare = (rpm) => interp(EN_N, EN_V, rpm);
+  /** Delivered quantity in the engine at a fixed stop, relative to the bench figure at 1800 rpm. */
+  const pumpSpeedFactor = (rpm) => benchSpeedFactor(rpm) * engineShare(rpm);
 
-  /** Fraction of the injected fuel that burns usefully, falling off when short of air. */
+  /** Fraction of the injected fuel that burns at all, falling off when short of air. */
   function combustionEff(lambda) {
     const s = clamp((1.45 - lambda) / 0.45, 0, 1.6);
     return clamp(1 - 0.22 * s * s, 0.35, 1);
+  }
+  /** How much of its work the burned fuel still gives as the quantity rises: a long injection burns
+   *  later in the stroke. ASSUMED shape, sized so Bosch's full-load quantity at 1800 rpm (64 mm3)
+   *  gives the factory 265 N m. It leaves a part-load cruise (about 33 mm3) alone, and it keeps
+   *  falling past the factory quantity, so more fuel gives less and less. */
+  function loadEff(q) {
+    return 1 - 0.11 * clamp((q - 34) / 30, 0, 1.6);
   }
   /** Friction + pumping + accessories as a mean effective pressure, Pa. */
   function fmep(rpm) {
@@ -87,27 +109,44 @@
 
   // ---------- pump hardware (shared geometry, ASSUMED until measured) ----------
   const PUMP = {
-    gain: 10.0,        // mm3/stroke of full-load quantity per mm of follower travel (ASSUMED,
-                       // sized from a sibling pump's test plan: about 19 mm3 between no boost and full boost)
-    stroke: 10.0,      // mm of pin travel over the cone (measured on a 300Tdi pin by I. Petersen)
-    coneDepth: 2.0,    // mm of follower travel over the stroke: the cone runs 9 mm to 5 mm diameter.
+    stroke: 7.0,       // mm the pin travels between its stops. MEASURED: "LDA stroke 7.0 mm" on Bosch's
+                       // test sheet for this pump. The nylon spacer under the diaphragm is chosen to
+                       // give it (Bosch repair instructions: spacer height = gap measured - stroke).
+    coneLen: 10.0,     // mm of pin the cone runs over (measured on a 300Tdi pin by I. Petersen)
+    coneDepth: 2.0,    // mm of follower travel over the whole cone: it runs 9 mm to 5 mm diameter.
                        // Petersen's chart shows 4 mm; a Peugeot pin measured 2.0 mm. UNRESOLVED, measure it.
+    gain: 18.4,        // mm3/stroke of full-load quantity per mm of follower travel. Only the product
+                       // with the cone's slope is MEASURED: the sheet gives 36 to 37 with no boost and
+                       // 66.5 to 67.5 with full boost, which is 25.7 mm3 over the 7 mm stroke at one
+                       // speed. If the cone is really 4 mm deep the gain is half this.
     eccShift: 0.5,     // mm the follower moves, at every boost level, when the off-centre cone is turned
                        // half a turn (a quarter of the cone travel, the ratio in Petersen's Fig. 5)
     diaArea: 19.6e-4,  // m2, effective diaphragm area (50 mm effective diameter, 70 mm diaphragm)
-    springRate: 11e3,  // N/m (ASSUMED: pin fully down at about three quarters of full boost)
-    springPreload: 39, // N at zero star-wheel offset (ASSUMED: pin starts to move at 0.2 bar)
+    springRate: 10.7e3, // N/m and
+    springPreload: 19.6, // N at zero star-wheel offset. One point is MEASURED (the sheet's setting
+                       // point: 51 to 52 mm3 at 300 hPa, so the pin is about half way down there);
+                       // that the pin starts to move at 0.1 bar is ASSUMED. Full travel at 0.48 bar.
     starPitch: 1.0e-3, // m of preload travel per star-wheel turn (M17 x 1.0 thread)
   };
+  // The min-max governor's top end, MEASURED from the same sheet (full lever, 1000 hPa): 64 to 68
+  // at 4000 engine rpm, 55 to 59 at 4200, 7 to 17 at 4800, 0 to 3 at 5200. The flyweights start to
+  // pull the collar back at about 4080 rpm and take off about 0.075 mm3 for every rpm past it.
+  const GOV = { breakRpm: 4080, slope: 0.075, pedalQ: 90 };
+  /** mm3 the governor takes off the delivery past its break-away speed. */
+  const governorCut = (rpm) => GOV.slope * Math.max(0, rpm - GOV.breakRpm);
   /** Follower gain from turning the stock pin: 0 deg is the maximum-fuel position, 180 deg the minimum. */
   const rotationShift = (rotDeg) => PUMP.eccShift * (1 + Math.cos((rotDeg * Math.PI) / 180)) / 2;
-  /** Depth of the ramp the follower rides: the stock cone, or a purpose-made pin. */
-  const hwDepth = (hw) => (hw.depth !== undefined ? hw.depth : PUMP.coneDepth);
-  const hwStroke = (hw) => hw.stroke || PUMP.stroke;
+  /** Travel between the pin's stops: the stock 7 mm (less spacer means more, up to the cone's end),
+   *  or a purpose-made pin's own. */
+  const hwStroke = (hw) => (hw.depth !== undefined ? hw.stroke || 10 : Math.min(hw.stroke || PUMP.stroke, PUMP.coneLen));
+  /** mm the follower moves per mm of pin: the stock cone, or a purpose-made ramp. */
+  const hwSlope = (hw) => (hw.depth !== undefined ? hw.depth / hwStroke(hw) : PUMP.coneDepth / PUMP.coneLen);
+  /** Follower travel over the whole stroke. */
+  const hwDepth = (hw) => hwSlope(hw) * hwStroke(hw);
   /** Follower travel inward (mm) for a pin position z (mm down from rest). */
   function followerTravel(z, hw) {
     const turned = hw.pinRot !== undefined ? rotationShift(hw.pinRot) : 0;
-    return hwDepth(hw) * clamp(z / hwStroke(hw), 0, 1) + turned;
+    return hwSlope(hw) * clamp(z, 0, hwStroke(hw)) + turned;
   }
   /** Full-load stop quantity at 1800 rpm (mm3/stroke) for pin position z. */
   function stopQuantity(z, hw) {
@@ -124,11 +163,12 @@
     const preload = Math.max(0, PUMP.springPreload - m.starTurns * PUMP.starPitch * PUMP.springRate);
     const force = boostBar * 1e5 * PUMP.diaArea;
     const z = ((force - preload) / PUMP.springRate) * 1000; // mm
-    return clamp(z, m.restStop, PUMP.stroke);
+    return clamp(z, Math.min(m.restStop, hwStroke(m)), hwStroke(m));
   }
 
   /** Min-max governor (the 300Tdi's "two-speed" type): it holds the idle speed and cuts fuel at
-   *  the top end; in between the pedal sets the quantity directly. Returns mm3/stroke before the stop. */
+   *  the top end; in between the pedal sets the quantity directly. Returns mm3/stroke before the
+   *  stop and before the top-end cut (governorCut), which comes off both. */
   function governorDemand(pedal, rpm, type) {
     const idle = 90 * clamp((733 - rpm) / 250, 0, 1);       // idle spring: 720 rpm with no load
     if (type === 'allspeed') {
@@ -137,8 +177,12 @@
       const n0 = 733 + pedal * (4650 - 733), band = 250 + pedal * 250;
       return Math.max(idle, 90 * clamp((n0 - rpm) / band, 0, 1));
     }
-    const topCut = clamp((4650 - rpm) / 500, 0, 1);         // fuel fades from 4150, gone by 4650
-    return Math.max(idle, pedal * 78 * topCut);
+    return Math.max(idle, pedal * GOV.pedalQ);
+  }
+  /** What a test bench would collect (mm3/stroke) from a mechanical set-up at full lever: the check
+   *  against Bosch's sheet. boostBar is the pressure on the compensator. */
+  function benchDelivery(m, rpm, boostBar) {
+    return Math.max(0, stopQuantity(mechPinPosition(boostBar, m), m) * benchSpeedFactor(rpm) - governorCut(rpm));
   }
 
   // ---------- default set-ups ----------
@@ -161,13 +205,16 @@
       exhaust: 'delete',      // the truck has no centre silencer: straight through to the rear box
       exhFrac: 0.355,         // share of fuel energy leaving in the exhaust
     },
-    mech: { preset: 'tuned', qBase: 36.4, pinRot: 0, starTurns: 1.5, restStop: 1.5 },
+    // stroke: travel between the pin's stops, set by the nylon spacer (7.0 as Bosch builds it; a
+    // thinner spacer, or none, lets the pin go further down the cone)
+    mech: { preset: 'tuned', qBase: 36.1, pinRot: 0, starTurns: 1.5, restStop: 1.5, stroke: 7.0 },
     digi: {
       // max-fuel screw backed out so the pin has authority downward as well as upward,
       // and a purpose-made concentric pin with a longer, deeper ramp than the stock cone
-      qBase: 27, depth: 4.0, stroke: 10,
+      // (27 mm3 with the pin up, about 86 with it down, at 1800 rpm on the bench)
+      qBase: 27, depth: 3.2, stroke: 10,
       mode: 'road',
-      lambdaMin: 1.32, qMax: 60, egtLimit: 700, lowRpmMargin: 0.10,
+      lambdaMin: 1.32, qMax: 68, egtLimit: 700, lowRpmMargin: 0.10,
       stepperSpeed: 30,       // mm/s
       stepSize: 0.01,         // mm per step
       lambdaTrim: true,
@@ -210,17 +257,20 @@
   // their belts (0.03). It was 0.28 until Andrew found the engine revved too quickly (2026-11-29).
   const ENGINE_I = 0.40;
   const MECH_PRESETS = {
-    // Factory: the pin about 100 deg from maximum, as Petersen found his untouched 300Tdi pump.
-    stock: { label: 'Factory', qBase: 34.9, pinRot: 100, starTurns: 0, restStop: 0 },
+    // Factory: the pin about 100 deg from maximum, as Petersen found his untouched 300Tdi pump, and
+    // the max-fuel screw where Bosch's sheet puts it (36.5 mm3 with no boost at 1000 rpm, 67 with
+    // full boost at 2800, on the bench).
+    stock: { label: 'Factory', qBase: 34.6, pinRot: 100, starTurns: 0, restStop: 0, stroke: 7.0 },
     // Hand-tuned by his recipe: pin turned to maximum, stop screw 1.5 turns in, softer star wheel,
-    // and the max-fuel screw up a touch.
-    tuned: { label: 'Hand-tuned', qBase: 36.4, pinRot: 0, starTurns: 1.5, restStop: 1.5 },
+    // and the max-fuel screw up a touch. The spacer is left alone.
+    tuned: { label: 'Hand-tuned', qBase: 36.1, pinRot: 0, starTurns: 1.5, restStop: 1.5, stroke: 7.0 },
   };
+  // The ceilings are quantities in the engine. Road sits where the hand-tuned pump peaks.
   const MODES = {
-    clean: { label: 'Clean', lambdaMin: 1.50, qMax: 54, egtLimit: 650 },
-    road:  { label: 'Road',  lambdaMin: 1.32, qMax: 60, egtLimit: 700 },
-    tow:   { label: 'Tow',   lambdaMin: 1.40, qMax: 58, egtLimit: 660 },
-    sport: { label: 'Sport', lambdaMin: 1.20, qMax: 66, egtLimit: 720 },
+    clean: { label: 'Clean', lambdaMin: 1.50, qMax: 61, egtLimit: 650 },
+    road:  { label: 'Road',  lambdaMin: 1.32, qMax: 68, egtLimit: 700 },
+    tow:   { label: 'Tow',   lambdaMin: 1.40, qMax: 65, egtLimit: 660 },
+    sport: { label: 'Sport', lambdaMin: 1.20, qMax: 74, egtLimit: 720 },
   };
 
   // ---------- digital controller (what the microcontroller would run) ----------
@@ -351,16 +401,20 @@
       }
 
       // ---- injected quantity: governor demand capped by the full-load stop ----
+      // The stop and the pedal both give bench quantities; past its break-away speed the governor
+      // takes the same amount off either, and the engine gets its share of what is left.
       const errFactor = this.kind === 'digi' ? 1 + cfg.digi.pumpError / 100 : 1;
-      const qStop = stopQuantity(this.z, this.hw) * pumpSpeedFactor(rpm) * errFactor;
-      const qGov = governorDemand(pedal, rpm, e.governor);
+      const cut = e.governor === 'allspeed' ? 0 : governorCut(rpm), share = engineShare(rpm);
+      const qStop = Math.max(0, stopQuantity(this.z, this.hw) * benchSpeedFactor(rpm) * errFactor - cut) * share;
+      const qGov = Math.max(0, governorDemand(pedal, rpm, e.governor) - cut) * share;
       const q = Math.min(qGov, qStop);                // mm3 per stroke
       const onStop = qGov >= qStop;
       const fuelMg = q * K.rhoFuel;
       const lambda = fuelMg > 0.05 ? clamp(airMg / (fuelMg * K.AFRst), 0.4, 12) : 12;
 
       // ---- torque ----
-      const ce = combustionEff(lambda);
+      // ce: the fuel that burns and gives its work (combustion completeness x how late it burns)
+      const ce = combustionEff(lambda) * loadEff(q);
       const imep = etaInd(rpm) * ce * fuelMg * 1e-6 * K.LHV / K.Vcyl;
       // a freer exhaust means less pumping work against the turbine, counted against the factory system
       const ex = EXHAUSTS[e.exhaust] || EXHAUSTS.stock, freer = EXHAUSTS.stock.bp - ex.bp;
@@ -392,7 +446,7 @@
       if (this.boost < 0) this.boost = 0;
 
       // ---- exhaust gas temperature before the turbo ----
-      const exhFrac = e.exhFrac + 0.02 * (rpm / 4000) + 0.10 * (1 - ce);
+      const exhFrac = e.exhFrac + 0.02 * (rpm / 4000) + 0.10 * (1 - combustionEff(lambda));
       const dT = fuelMg > 0.05 ? exhFrac * K.LHV / (K.cpExh * (lambda * K.AFRst + 1)) : 0;
       // on the overrun the manifold only sees warm compressed air
       const egtSS = tCharge + Math.max(dT, 95) - 273.15;
@@ -670,7 +724,7 @@
     }
     setMechPreset(name) {
       const p = MECH_PRESETS[name]; if (!p) return;
-      Object.assign(this.cfg.mech, { preset: name, qBase: p.qBase, pinRot: p.pinRot, starTurns: p.starTurns, restStop: p.restStop });
+      Object.assign(this.cfg.mech, { preset: name, qBase: p.qBase, pinRot: p.pinRot, starTurns: p.starTurns, restStop: p.restStop, stroke: p.stroke });
     }
     setTrim(name) {
       const t = TRIMS[name]; if (!t) return;
@@ -749,9 +803,10 @@
   }
 
   const api = {
-    K, PUMP, DEFAULTS, MODES, MECH_PRESETS, TURBOS, EXHAUSTS, TRIMS, SCENARIOS, World, Rig, Controller, dynoSweep,
-    volEff, pumpSpeedFactor, combustionEff, smokeFSN, opacityFromFSN, atmosphere,
-    rotationShift, hwDepth, hwStroke, followerTravel, stopQuantity, pinForQuantity, mechPinPosition, governorDemand,
+    K, PUMP, GOV, DEFAULTS, MODES, MECH_PRESETS, TURBOS, EXHAUSTS, TRIMS, SCENARIOS, World, Rig, Controller, dynoSweep,
+    volEff, pumpSpeedFactor, benchSpeedFactor, engineShare, combustionEff, loadEff, smokeFSN, opacityFromFSN, atmosphere,
+    rotationShift, hwDepth, hwStroke, hwSlope, followerTravel, stopQuantity, pinForQuantity, mechPinPosition,
+    governorDemand, governorCut, benchDelivery,
     interp, clamp,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

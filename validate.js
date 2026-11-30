@@ -8,6 +8,24 @@ const turbo = process.argv[3] || 't25';      // the factory figures belong to th
 const exhaust = process.argv[4] || 'stock';  // and to the factory exhaust
 const w = new S.World(); w.setMechPreset(preset); w.setTurbo(turbo); w.cfg.engine.exhaust = exhaust;
 console.log('mechanical preset:', preset, ' turbo:', turbo, ' exhaust:', exhaust);
+// The factory pump against Bosch's test-specification sheet for 0 460 414 098 (sheet "Rover",
+// edition 02.94). The sheet gives pump speeds and hPa on the compensator; engine speed is twice the
+// pump's. Quantities are what a test bench collects, mm3 per stroke, at full lever.
+{
+  const m = Object.assign({}, S.MECH_PRESETS.stock);
+  const sheet = [[1000, 0, 36, 37], [1600, 0.30, 51, 52], [1800, 1.0, 61.6, 66.6], [2800, 1.0, 66.5, 67.5],
+    [4000, 1.0, 64, 68], [4200, 1.0, 55, 59], [4800, 1.0, 7, 17], [5200, 1.0, 0, 3]];
+  console.log('\n== Factory pump on the bench, against Bosch\'s sheet ==');
+  console.log('    rpm   boost   model   sheet');
+  let bad = 0;
+  for (const [rpm, bar, lo, hi] of sheet) {
+    const q = S.benchDelivery(m, rpm, bar), ok = q >= lo && q <= hi;
+    if (!ok) bad++;
+    console.log(f(rpm, 0), f(bar, 2), f(q), `   ${lo} to ${hi}`, ok ? '' : '  OUTSIDE');
+  }
+  console.log(`pin travel ${S.hwStroke(m).toFixed(1)} mm (sheet: 7.0), ${bad ? bad + ' point(s) outside the sheet' : 'every point inside the sheet'}`);
+}
+
 const rpms = [1000, 1200, 1400, 1600, 1800, 2000, 2400, 2800, 3200, 3600, 4000, 4300];
 for (const kind of ['mech', 'digi']) {
   console.log(`\n== Full-load dyno sweep: ${kind} ==`);

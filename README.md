@@ -96,11 +96,13 @@ it becomes visible at about 15 %.
 
 | Run | Stock pump | Digital head |
 |---|---|---|
-| Third-gear pull, sea level, 1300 to 4000 rpm | 9.9 s, peak smoke 15 % | 9.5 s, peak smoke 4 % |
-| Same pull at 3000 m | 10.6 s, peak smoke 96 % | 10.3 s, peak smoke 10 % |
-| Towing up a hot mountain grade | peak smoke 76 %, 84.5 km/h at the end | peak smoke 4 %, 87.1 km/h at the end |
+| Third-gear pull, sea level, 1300 to 4000 rpm | 9.9 s, peak smoke 72 % | 9.7 s, peak smoke 4 % |
+| Same pull at 3000 m | 12.1 s, peak smoke 96 %, exhaust to 786 &deg;C | 11.9 s, peak smoke 10 %, exhaust held at 700 &deg;C |
+| Towing up a hot mountain grade | peak smoke 96 %, exhaust to 751 &deg;C, 83.7 km/h at the end | peak smoke 4 %, exhaust held at 706 &deg;C, 78.3 km/h at the end |
 
-Read those as the kind of behaviour to expect, not as predictions. In words:
+Read those as the kind of behaviour to expect, not as predictions. On the towing climb the digital
+head is the slower of the two: it gives up fuel to hold the exhaust temperature it was told to
+hold, where the stock pump keeps fuelling. In words:
 
 - **Clean at any altitude and temperature.** The limit follows the air that is really there, so the
   tune does not have to be a compromise between sea level and the mountains.
@@ -117,8 +119,9 @@ Read those as the kind of behaviour to expect, not as predictions. In words:
 
 ## Weaknesses and open questions
 
-- **Nothing is built or measured.** Three things the design depends on are assumed: how much fuel
-  each millimetre of follower travel is worth, how far the follower can travel, and how hard it
+- **Nothing is built or measured.** The stock pump's fuel figures come from Bosch's test sheet, but
+  three things the design depends on are still assumed: how far the follower travels on the pin,
+  how much of the test-bench fuel does work in the engine at high revs, and how hard the follower
   pushes on the pin. The last one sets the motor size.
 - **It only moves the full-load stop.** It will not change idle, cruise economy or part-throttle
   feel, and it does not touch injection timing.
@@ -236,8 +239,30 @@ between min-max and all-speed, and the digital controller has an optional pedal 
 assist. `EXHAUSTS` in `sim.js` holds three exhaust systems (factory, no centre silencer, straight
 pipe) with their sound settings and an assumed back-pressure worth about 1 % of power.
 
-Published or measured by others: pin travel about 10 mm, cone 9 to 5 mm and about 1 mm off-centre,
-M17 x 1.0 star wheel, 70 mm diaphragm, boost 0.93 to 1.07 bar.
+The stock pump follows Bosch's test-specification sheet for this pump number, 0 460 414 098
+(VE4/11F2000R509, sheet "Rover", edition 02.94; a scan is in the Internet Archive's "Bosch
+W-Archive", file WP-115). The sheet gives pump speeds, half the engine's, and quantities collected
+on a test bench at full lever. At engine speeds: 36 to 37 mm3 a stroke at 1000 rpm with no boost,
+51 to 52 at 1600 rpm with 0.3 bar on the compensator, and with 1.0 bar 61.6 to 66.6 at 1800 rpm,
+66.5 to 67.5 at 2800, 64 to 68 at 4000, 55 to 59 at 4200, 7 to 17 at 4800 and nothing by 5200.
+Compensator stroke 7.0 mm, static timing 1.54 mm of plunger lift. `node validate.js` prints the
+model's factory pump against each of those points; all are inside the sheet.
+
+What the sheet cannot say is how much of that fuel does work in the engine. Taken whole, 66 mm3 at
+4000 rpm would need about 320 g/kWh at the factory's 83 kW and an exhaust far hotter than a stock
+engine shows. So the model lets a falling share of the bench quantity count as speed rises (`EN_V`
+in `sim.js`: all of it at 1800 rpm, 82 % at 4000), and gives the burned fuel less work as the
+quantity rises (`loadEff`: 11 % less at the factory's 64 mm3 than at a 33 mm3 cruise). Both are
+fitted so the factory torque and power come out, and both are assumptions: the model treats the
+missing share as fuel not delivered, and it could as well be fuel that burns too late, which would
+make the exhaust hotter than shown. A logged full-throttle pull with lambda, boost and exhaust
+temperature would settle it.
+
+Published or measured by others: cone 9 to 5 mm over about 10 mm and about 1 mm off-centre,
+M17 x 1.0 star wheel, 70 mm diaphragm, boost 0.93 to 1.07 bar. The nylon spacer under the diaphragm
+sets the pin's travel: Bosch's repair instructions pick its height as the gap measured at rest
+less the stroke on the test sheet. The bench has a slider for it (7.0 mm of travel as built, up to
+10 mm with no spacer).
 
 The main source is Ian Petersen's "Tdi VE Adjust Rev. 2". The "Factory" and "Hand-tuned" presets
 on the bench follow it. Two things in it disagree with other sources and are unresolved: follower
@@ -245,8 +270,11 @@ travel (its chart shows 4 mm; a 9 to 5 mm cone and a measured Peugeot pin give 2
 2 mm) and the governor type (it describes all-speed behaviour; the workshop manual says two-speed;
 the bench uses min-max).
 
-Assumed, in `PUMP` at the top of `sim.js`: 10 mm3/stroke per mm of follower travel, spring 11 N/mm
-with 39 N preload, 50 mm effective diaphragm diameter.
+In `PUMP` at the top of `sim.js`: 18.4 mm3/stroke per mm of follower travel (only its product with
+the cone's slope is fixed by the sheet: about 26 mm3 over the 7 mm stroke; with a 4 mm cone it
+would be half), a spring of 10.7 N/mm with 19.6 N preload (the sheet fixes one point, the pin half
+way down at 0.3 bar; that it starts to move at 0.1 bar is assumed), and a 50 mm effective diaphragm
+diameter (assumed).
 
 Gearing is the Defender's: R380 gearbox 3.692 / 2.132 / 1.397 / 1.000 / 0.770 and 3.429 reverse,
 LT230 transfer box 1.410 high and 3.320 low, 3.54 axles. (First gear was 3.321 until 2026-11-29,
@@ -258,12 +286,13 @@ not from a Land Rover document.)
 with: drag coefficient 0.75 against 0.66 bare, from a wind-tunnel simulation of it with its snorkel,
 A-bar, light bar and roof gear, and, assumed, 80 kg of fittings and all-terrain tyres at 0.020
 rising with the square of speed (35 % more at 130 km/h). On the level, with the VNT and the
-hand-tuned pump, the factory body reaches 141 km/h and the as-driven one 129 km/h (147 and 134 with
+hand-tuned pump, the factory body reaches 141 km/h and the as-driven one 129 km/h (147 and 133 with
 the digital head). The owner's own experience is that it stops gaining at about 130. Down the 9 %
-side of the pass with the pedal down either reaches about 164 km/h, where the governor has cut the
-fuel (4350 rpm in fifth).
+side of the pass with the pedal down either reaches 162 to 165 km/h, where the governor is cutting
+the fuel (about 4300 to 4400 rpm in fifth).
 
-Over-revving: the governor fades the fuel out between 4150 and 4650 rpm, so the engine cannot
+Over-revving: the governor starts to take fuel off at about 4080 rpm and has taken all of it by
+about 5000 (Bosch's sheet: 0.075 mm3 less for every rpm past the break-away), so the engine cannot
 over-speed itself in any gear. Only the wheels can drive it faster, down a hill or after a change
 down at speed. The model then has no fuel and friction that climbs steeply past 4800 rpm (an
 assumed shape standing in for valve float and pumping losses), shows an over-rev warning, and in
@@ -300,13 +329,16 @@ assumptions with nothing measured behind them:
 
 Exhaust temperature. The owner's gauge reads Fahrenheit, from a probe before the turbo in the EGR
 blanking plate. It has shown 850 F (454 C) at most in ordinary driving, and he expects about
-1000 F (538 C) if he held full throttle. With the bench's defaults the model gives 797 F after two
-seconds of full throttle from an 80 km/h cruise, 964 F after five, and settles at 1027 F (553 C)
-with the stock pump and 1085 F (585 C) with the digital head. That agrees, so the "Hand-tuned"
-preset's fuelling (59 mm3 a stroke at 1.25 bar, a lean lambda of 1.85) was left alone. The bench
-shows both scales. Turning its max-fuel screw up shows what more fuel would cost (2800 rpm, full
-load): 48 gives 70 mm3, lambda 1.55, 643 C and 94 kW; 56 gives 78 mm3, lambda 1.40, 704 C and
-105 kW.
+1000 F (538 C) if he held full throttle. With the bench's defaults the model gives 711 F after two
+seconds of full throttle from an 80 km/h cruise, 1027 F after five, and settles at 1136 F (614 C)
+with the stock pump and 1172 F (633 C) with the digital head. That is hotter than before the pump
+was refitted to Bosch's sheet (it settled at 1027 F), because the sheet's fuel quantities are
+higher than the ones first assumed: the "Hand-tuned" preset now gives 67 mm3 a stroke at 2800 rpm
+and 1.25 bar, lambda 1.63. Nothing measured on the truck confirms either figure yet; a held
+full-throttle pull with an eye on the gauge would. The bench shows both scales. More fuel costs
+(2800 rpm, full load): the max-fuel screw at 40 gives 70.5 mm3, lambda 1.54, 646 C and 81 kW; at
+44, 74 mm3, lambda 1.47, 676 C and 84 kW. Thinning the spacer does the same from the other end:
+with none, 77 mm3, lambda 1.41 and 700 C (1292 F) at 2800 rpm, and 82 mm3 with 731 C at 1800.
 
 ## Sound
 
