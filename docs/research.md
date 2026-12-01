@@ -87,8 +87,10 @@ boost compensator. In Bosch and Zexel usage "aneroid" is the altitude device.
 Bosch's own instructions:
 
 - [W-400/043](https://archive.org/download/warchive/W-400_043_text.pdf), checking and adjusting VE
-  pumps with the compensator. Turning the diaphragm, and the eccentric pin with it, is Bosch's own
-  way of setting the full-load fuel at no boost.
+  pumps with the compensator. With boost, the full-load fuel is set by the full-load screw. Without
+  boost, the smoke screw starts half a turn back from touching the pin and is turned back further if
+  there is too much fuel. Turning the diaphragm, and the eccentric pin with it, is the fallback if
+  the screw cannot reach the figure, and the fuel with boost is then checked again.
 - [W-400/017](https://archive.org/download/warchive/W-400_017_text.pdf), the same device on in-line
   pump governors.
 - [The VE technical instruction](https://offroad-bulgaria.com/filedata/fetch?id=5131381) (4th
