@@ -7,7 +7,11 @@ that measures the air going into the engine?
 The truck behind it is a 1995 Land Rover Defender 90 with the 300Tdi engine and its Bosch VE pump
 (0 460 414 098, VE4/11F2000R509, Land Rover ERR4419).
 
-![The drive view: two identical trucks on the mountain road, one on the stock pump and one with the digital head, with the pump's cutaway running in the corner](docs/img/drive-view.png)
+![The drive view: two identical trucks side by side, floored at low revs. The green one, on the stock pump, trails black smoke; the blue one, on the digital head, does not. The pump's cutaway runs in the corner](docs/img/drive-view.png)
+
+*The bench's drive view: both trucks floored in third gear below 1500 rpm on the 7 % ramp, about 260 m
+up. The green truck has the stock pump, hand-tuned, and smokes until boost arrives (79 % opacity,
+estimated). The blue one has the digital head in Road mode (about 4 %).*
 
 **Status: an idea with a simulation.** Nothing has been built, and the pump has not been measured
 yet. The numbers below come from a model that rests on published figures and on stated assumptions.
@@ -64,7 +68,7 @@ three things before any metal is cut:
    the motor fails (there are fault buttons for both).
 3. **What has to be measured on the real pump** before the adapter and pin can be drawn?
 
-![The test bench: pump cutaway on the left, run controls and live readings for both trucks on the right](docs/img/bench.png)
+![The test bench part-way through a third-gear pull at sea level: pump cutaway on the left, run controls and live readings for both trucks on the right](docs/img/bench.png)
 
 What is in it:
 
@@ -82,11 +86,16 @@ What is in it:
 - **Sound**: the engine and turbo are synthesised from the model's state and shaped to recordings of
   the real truck. The idle is the truck's own.
 
-![Data log of a third-gear pull at 3000 m: boost, fuel, lambda, smoke, EGT, torque, speed and pin position for both trucks](docs/img/log-3000m.png)
+![Data log of a third-gear pull at sea level: boost, fuel, lambda, smoke, EGT, torque, speed, pin position, injection timing and peak cylinder pressure for both trucks](docs/img/log-sea-level.png)
 
-*The same third-gear pull at 3000 m. Orange is the stock pump, blue the digital head. The stock
-pump gives its sea-level fuel into thin air and smokes until boost arrives; the digital head holds
-the fuel to the air it measures.*
+*A third-gear pull at sea level, with the settings the bench opens with: orange is the stock pump,
+hand-tuned, blue the digital head in Road mode. The stock pump smokes visibly for about 1.7 seconds
+while boost builds. After that the two pull nearly alike.*
+
+![The same data log at 3000 m](docs/img/log-3000m.png)
+
+*An extra case: the same pull and settings at 3000 m. The stock pump gives its sea-level fuel into
+thin air and smokes until boost arrives; the digital head holds the fuel to the air it measures.*
 
 ## What it could gain
 
@@ -94,7 +103,7 @@ Results from the model (`node validate.js tuned vnt`): a hand-tuned stock pump a
 head, both with the truck's variable-vane turbo. "Smoke" is exhaust opacity estimated from lambda;
 it becomes visible at about 15 %.
 
-| Run | Stock pump | Digital head |
+| Run | Stock pump | Digital head, Road mode |
 |---|---|---|
 | Third-gear pull, sea level, 1300 to 4000 rpm | 9.9 s, peak smoke 72 % | 9.7 s, peak smoke 4 % |
 | Same pull at 3000 m | 12.1 s, peak smoke 96 %, exhaust to 786 &deg;C | 11.9 s, peak smoke 10 %, exhaust held at 700 &deg;C |
@@ -115,7 +124,18 @@ hold, where the stock pump keeps fuelling. In words:
 - **The logging is useful without the motor.** The first stage is only sensors and a logger on an
   untouched pump, which already replaces smoke-and-feel tuning with numbers.
 
-![Virtual dyno: torque, power, lambda and EGT at full load for both trucks](docs/img/dyno.png)
+![Virtual dyno at sea level, digital head in Road mode: torque, power, lambda, EGT, burn timing and peak cylinder pressure at full load for both trucks](docs/img/dyno.png)
+
+*The virtual dyno at sea level with the digital head in Road mode, the bench's default: 289 N m and
+92 kW for the hand-tuned stock pump, 279 N m and 103 kW for the digital head. Below about
+1300 rpm the smoke limit holds the digital head back, and up to 2400 rpm its 68 mm3 ceiling sits just
+under what the stock pump gives. Above that the stock pump's delivery falls away and the digital
+head's does not.*
+
+![The same dyno with the digital head in Sport mode](docs/img/dyno-sport.png)
+
+*The same in Sport mode: 298 N m and 107 kW, with the exhaust 30 to 55 &deg;C hotter than in Road
+mode up to 4000 rpm.*
 
 ## Weaknesses and open questions
 
