@@ -73,7 +73,7 @@
       ctx.fillStyle = COLORS.axis; ctx.fillText(o.xFmt ? o.xFmt(v) : v.toFixed(0), X(v), H - mB + 4);
     }
     // threshold
-    if (o.threshold) {
+    if (o.threshold && (!o.threshold.when || o.threshold.when())) {
       const tv = typeof o.threshold.value === 'function' ? o.threshold.value() : o.threshold.value;
       const y = Math.round(Y(tv)) + 0.5;
       ctx.setLineDash([4, 3]); ctx.strokeStyle = COLORS.warn; ctx.beginPath(); ctx.moveTo(mL, y); ctx.lineTo(W - mR, y); ctx.stroke();
@@ -116,7 +116,7 @@
   };
 
   // ---------- data log ----------
-  const CHANNELS = ['rpm', 'speedKmh', 'pedal', 'boost', 'q', 'qStop', 'z', 'lambda', 'egt', 'opacity', 'torque', 'powerKw', 'fuelLph'];
+  const CHANNELS = ['rpm', 'speedKmh', 'pedal', 'boost', 'q', 'qStop', 'z', 'lambda', 'egt', 'opacity', 'torque', 'powerKw', 'fuelLph', 'soi', 'ca50', 'pmax'];
   let log, sampleCount = 0;
   function resetLog() {
     log = { t: [], mech: {}, digi: {} };
@@ -145,6 +145,9 @@
     { key: 'rpm', title: 'Engine speed', unit: 'rpm', min: 500, max: 4500, fmt: f0 },
     { key: 'speedKmh', title: 'Road speed', unit: 'km/h', min: 0, max: 160, fmt: f0 },
     { key: 'z', title: 'Pin position', unit: 'mm down', min: 0, max: 10, fmt: f2 },
+    { key: 'soi', title: 'Injection starts', unit: '° before TDC', min: -5, max: 25, fmt: f1 },
+    { key: 'pmax', title: 'Peak cylinder pressure', unit: 'bar, estimated', min: 40, max: 180, fmt: f0,
+      threshold: { value: () => world.cfg.digi.pLimit, label: 'timing control limit', when: () => world.cfg.digi.tOn } },
   ];
   const stripCharts = STRIPS.map((s) => new Chart($('strips'), Object.assign({
     xFmt: (v) => v.toFixed(0) + ' s', onHover: (x) => { hoverT = x; dirty = true; },
@@ -164,6 +167,9 @@
     { key: 'powerKw', title: 'Power', unit: 'kW', min: 0, max: 120, fmt: f0 },
     { key: 'lambda', title: 'Lambda at full load', unit: '', min: 1, max: 2, fmt: f2, threshold: { value: 1.3, label: 'smoke starts below', below: true } },
     { key: 'egt', title: 'EGT at full load', unit: '°C', min: 400, max: 900, fmt: f0, threshold: { value: () => world.cfg.digi.egtLimit, label: 'digital limit' } },
+    { key: 'ca50', title: 'Half the fuel burned', unit: '° after TDC', min: 0, max: 30, fmt: f1 },
+    { key: 'pmax', title: 'Peak cylinder pressure', unit: 'bar, estimated', min: 60, max: 180, fmt: f0,
+      threshold: { value: () => world.cfg.digi.pLimit, label: 'timing control limit', when: () => world.cfg.digi.tOn } },
   ];
   const dynoCharts = DYNO.map((s) => new Chart($('dyno'), Object.assign({
     xFmt: (v) => v.toFixed(0), onHover: (x) => { hoverRpm = x; dirty = true; },
@@ -286,6 +292,8 @@
     ['EGT', '°C (°F)', (o) => f0(o.egt) + ' (' + f0(o.egt * 1.8 + 32) + ')'], ['Smoke', '%', (o) => f0(o.opacity)],
     ['Torque', 'N m', (o) => f0(o.torque)], ['Power', 'kW', (o) => f0(Math.max(0, o.powerKw))],
     ['Fuel flow', 'L/h', (o) => f1(o.fuelLph)],
+    ['Injection starts', '° before TDC', (o) => f1(o.soi)], ['Half burned', '° after TDC', (o) => f1(o.ca50)],
+    ['Cylinder pressure', 'bar peak', (o) => f0(o.pmax)],
   ];
   const readCells = [];
   (function buildReadouts() {
@@ -411,6 +419,18 @@
   );
   const cg = world.cfg.engine;
   const syncBoost = bindRange('x-boost', () => cg.boostLimit, (v) => { cg.boostLimit = v; }, (v) => v.toFixed(2) + ' bar', queueDyno);
+  // injection: pump timing and nozzles for both trucks, and timing under the controller for the digital one
+  bindRange('x-lift', () => cg.lift, (v) => { cg.lift = v; }, (v) => {
+    const d = (v - S.TIMING.lift) * S.TIMING.liftDeg;
+    return v.toFixed(2) + ' mm' + (Math.abs(d) < 0.05 ? ", Bosch's setting" : ', about ' + Math.abs(d).toFixed(1) + '° ' + (d > 0 ? 'earlier' : 'later'));
+  }, queueDyno);
+  bindRange('x-noz', () => Math.round(cg.nozFlow * 100), (v) => { cg.nozFlow = v / 100; }, (v) => {
+    const near = Object.keys(S.NOZZLES).find((k) => Math.abs(S.NOZZLES[k].flow * 100 - v) < 0.5);
+    return v.toFixed(0) + ' %' + (near ? ', ' + S.NOZZLES[near].label : '');
+  }, queueDyno);
+  bindRange('d-ttrim', () => cd.tTrim, (v) => { cd.tTrim = v; }, (v) => v.toFixed(1) + '° earlier', queueDyno);
+  bindRange('d-plim', () => cd.pLimit, (v) => { cd.pLimit = v; }, (v) => v.toFixed(0) + ' bar', queueDyno);
+  $('d-ton').addEventListener('change', (e) => { cd.tOn = e.target.checked; queueDyno(); dirty = true; });
   $('d-pmap').addEventListener('change', (e) => { cd.pedalMap = e.target.checked; dirty = true; });
   $('d-spool').addEventListener('change', (e) => { cd.spool = e.target.checked; dirty = true; });
   const syncEnv = (function () {

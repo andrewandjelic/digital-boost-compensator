@@ -29,9 +29,9 @@ console.log('mechanical preset:', preset, ' turbo:', turbo, ' exhaust:', exhaust
 const rpms = [1000, 1200, 1400, 1600, 1800, 2000, 2400, 2800, 3200, 3600, 4000, 4300];
 for (const kind of ['mech', 'digi']) {
   console.log(`\n== Full-load dyno sweep: ${kind} ==`);
-  console.log('    rpm  torque   power   boost     mm3  lambda     EGT   smoke%   bsfc');
+  console.log('    rpm  torque   power   boost     mm3  lambda     EGT   smoke%   bsfc  inj at  half burned  cyl bar');
   for (const r of S.dynoSweep(w, kind, rpms)) {
-    console.log(f(r.rpm, 0), f(r.torque), f(r.powerKw), f(r.boost, 2), f(r.q), f(r.lambda, 2), f(r.egt, 0), f(r.opacity), f(r.bsfc, 0));
+    console.log(f(r.rpm, 0), f(r.torque), f(r.powerKw), f(r.boost, 2), f(r.q), f(r.lambda, 2), f(r.egt, 0), f(r.opacity), f(r.bsfc, 0), f(r.soi), '     ', f(r.ca50), ' ', f(r.pmax, 0));
   }
 }
 

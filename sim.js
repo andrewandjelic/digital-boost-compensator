@@ -185,6 +185,131 @@
     return Math.max(0, stopQuantity(mechPinPosition(boostBar, m), m) * benchSpeedFactor(rpm) - governorCut(rpm));
   }
 
+  // ---------- injection timing and the burn ----------
+  // A sketch of when the fuel goes in and when it burns, so the bench can say what timing and nozzles
+  // do. The factory timing with the factory nozzles is the calibration: with those, torque and exhaust
+  // temperature are exactly what the model gave before this was added. Any other setting is compared
+  // with the factory one, at the same speed, fuel and air, through a single-zone closed cycle
+  // (compression, heat release, heat lost to the walls, expansion), and only the difference in work
+  // and in exhaust heat is applied.
+  const CYL = { bore: 0.09047, stroke: 0.097, rod: 0.175, cr: 19.5, ivc: -140, evo: 130 };  // rod length ASSUMED
+  const TIMING = {
+    lift: 1.54,        // mm of plunger lift with the engine at TDC: Bosch's sheet and the workshop manual. MEASURED
+    liftDeg: 10,       // crank degrees per mm of that lift. ASSUMED from another VE pump: owners of the
+                       // Cummins 5.9 give 1.25 mm as 12.5 degrees. This pump's cam plate may differ.
+    staticDeg: 4.5,    // where the pump's delivery effectively starts at 1.54 mm, crank degrees before TDC.
+                       // ASSUMED, set so that at peak torque the burn starts about 2 degrees after TDC:
+                       // a few degrees later than best torque, as direct-injection engines of the time
+                       // were timed to keep noise and NOx down (the EGR version is set later still, 1.40 mm).
+    // Timing device travel against engine speed. MEASURED from Bosch's sheet: 1.1 to 1.9 mm at
+    // 2400 engine rpm, 3.5 to 3.9 at 3200, 5.2 to 6.0 at 4000. A straight line through them reaches
+    // zero at about 1855 rpm, so below that the pump runs on its static timing alone.
+    devN: [1855, 2400, 3200, 4000, 4600], devMm: [0, 1.5, 3.7, 5.6, 7.0],
+    devDeg: 2.5,       // crank degrees per mm of timing piston travel. ASSUMED: Bosch gives only the
+                       // family's ceiling (24 crank degrees). Other VE pumps: 2.1 (VW owner:
+                       // 9.5 mm of piston as 20 degrees), 2.5 (Cummins owner: 0.016 in per degree)
+                       // and at most 2.8 (Toyota's 8.7 mm of travel under Bosch's ceiling). None was
+                       // measured on this pump. With 2.5 the device holds the middle of the burn where
+                       // it was at peak torque, all the way to 4000 rpm. It was 2.9 until 2026-12-01.
+                       // Across 2.1 to 2.9, best-torque timing is worth 7 to 3 % at 4000 rpm, and two
+                       // degrees either way does the same. The figure is geometry: 114.6 divided by
+                       // the mm between the pump shaft's centre line and the timing piston's (worked
+                       // out from how the device is built), so a ruler on the pump replaces it.
+    lagMs: 0.45,       // start of delivery at the pump to fuel leaving the nozzle: the pressure wave down
+                       // 0.4 m of pipe at 1500 m/s (Bosch) and the pressure building to 200 bar. ASSUMED
+    rate: 8.25,        // mm3 the pump delivers per crank degree (the part of the injection that takes an
+    nozMs: 0.92,       // angle), and ms the factory nozzles add at 66 mm3 (the part that takes a time,
+                       // so it grows in angle with speed). ASSUMED: 18 degrees at 1800 rpm, 27 at 4000.
+    idK: 0.8, pmK: 0.5, tail0: 14, tailN: 0.001,   // ignition delay scale, premixed share, burn tail. ASSUMED
+    // A check, not a fit: with these the engine answers a degree of timing about as published
+    // tests of such engines do (0.5 to 1 % of torque, 4 to 5 bar of peak pressure, 5 to 10 C of
+    // exhaust temperature): 0.4 to 0.9 %, 3 to 5 bar and 7 to 9 C with the hand-tuned pump and VNT.
+  };
+  // Nozzles, as flow against the factory one (cfg.engine.nozFlow). Hole sizes from two parts
+  // catalogues (Vertexcel, Seven Diesel), not from Bosch: the factory DSLA 145 P 366 has five holes
+  // of 0.26 mm, and the International HS 2.8 nozzle sold as an upgrade, DSLA 140 P 1112, five of
+  // 0.215 mm, which is 68 % of the area. No flow figure is published for either, and a nozzle with
+  // rounded hole inlets flows more than its area says, so 68 % is the low end for the 2.8 nozzle.
+  // The model only knows that less flow takes longer to pass the fuel. It does not know the finer
+  // spray a higher pressure gives, which is what the sellers credit.
+  const NOZZLES = {
+    stock: { label: 'factory, 5 x 0.26 mm', flow: 1.0 },
+    hs28: { label: 'the 2.8 nozzle by hole size alone', flow: 0.68 },
+  };
+  const deviceTravel = (rpm) => interp(TIMING.devN, TIMING.devMm, rpm);
+  const staticDegFor = (lift) => TIMING.staticDeg + (lift - TIMING.lift) * TIMING.liftDeg;
+
+  // cylinder volume and wall area every 2 degrees from 30 before TDC to the exhaust valve opening
+  const CYC = (function () {
+    const ap = Math.PI * CYL.bore * CYL.bore / 4, rc = CYL.stroke / 2;
+    const vd = ap * CYL.stroke, vc = vd / (CYL.cr - 1);
+    const vol = (deg) => {
+      const a = deg * Math.PI / 180, s = Math.sin(a);
+      return vc + ap * (rc * (1 - Math.cos(a)) + CYL.rod - Math.sqrt(CYL.rod * CYL.rod - rc * rc * s * s));
+    };
+    const d = 2, th0 = -30, n = (CYL.evo - th0) / d, V = [], A = [];
+    for (let i = 0; i <= n; i++) { const v = vol(th0 + i * d); V.push(v); A.push(2.5 * ap + (v - vc) / ap * Math.PI * CYL.bore); }
+    return { vd, vc, vol, d, th0, n, V, A, vIvc: vol(CYL.ivc) };
+  })();
+  const wiebe = (t, m1) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.exp(-6.9 * Math.pow(t, m1)));
+
+  /** When the fuel goes in and how it burns. set: { staticDeg, flow, trim }. Angles are crank degrees
+   *  after TDC (negative is before). */
+  function injectionTiming(rpm, q, airMg, tCharge, set) {
+    const perMs = rpm * 0.006;
+    // a controller's trim rides on the timing device, which needs supply pressure to move
+    const trim = (set.trim || 0) * clamp((rpm - 900) / 400, 0, 1);
+    const dev = clamp(TIMING.devDeg * deviceTravel(rpm) + trim, 0, TIMING.devDeg * 8);
+    const sod = set.staticDeg + dev;                          // degrees before TDC, at the pump
+    const soi = TIMING.lagMs * perMs - sod;
+    const inj = q / TIMING.rate + TIMING.nozMs * Math.sqrt(Math.max(q, 0) / 66) / set.flow * perMs;
+    // Ignition delay (Watson's form of the Arrhenius fit, scaled by TIMING.idK), from the gas the
+    // fuel meets on its way to lighting: half way between the start of injection and TDC when it
+    // goes in before TDC, so earlier fuel waits longer in cooler air.
+    const T1 = tCharge + 25, p1 = airMg * 1.03e-6 * K.R * T1 / CYC.vIvc;
+    const r = CYC.vIvc / CYC.vol(clamp(soi < 0 ? soi / 2 : soi, -40, 30));
+    const pBar = p1 * Math.pow(r, 1.35) / 1e5, T = T1 * Math.pow(r, 0.35);
+    const idMs = clamp(TIMING.idK * 3.45 * Math.pow(pBar / 1.013, -1.02) * Math.exp(2100 / T), 0.15, 3);
+    const id = idMs * perMs, soc = soi + id;
+    // the fuel that went in during the delay burns at once; the rest burns as it mixes, and that
+    // takes the injection plus a tail (10 to 90 % burned in TIMING.tail0 + tailN x rpm degrees more)
+    const pm = clamp(TIMING.pmK * id / Math.max(inj, 1), 0.03, 0.35);
+    const dur = (inj + TIMING.tail0 + TIMING.tailN * rpm) / 0.42;
+    return { sod, soi, inj, id, soc, pm, pmDur: 4 + 0.0006 * rpm, dur, dev };
+  }
+
+  /** One closed cycle for a cylinder: what share of the fuel's energy becomes work (w) and goes to
+   *  the walls (qw), the peak pressure (bar) and where half the fuel has burned. */
+  function burnCycle(rpm, airMg, fuelMg, tCharge, ce, b) {
+    const m = (airMg * 1.03 + fuelMg) * 1e-6, E = fuelMg * 1e-6 * K.LHV, Q = E * ce;
+    const soc = Math.max(b.soc, CYC.th0 + 1);
+    const x = (th) => b.pm * wiebe((th - soc) / b.pmDur, 3) + (1 - b.pm) * wiebe((th - soc) / b.dur, 1.5);
+    const T1 = tCharge + 25, V1 = CYC.vIvc, p1 = m * K.R * T1 / V1, nc = 1.35;
+    const V = CYC.V, A = CYC.A, d = CYC.d;
+    const p0 = p1 * Math.pow(V1 / V[0], nc);
+    let W = (p0 * V[0] - p1 * V1) / (1 - nc), p = p0, pmax = 0, rise = 0, Qw = 0, xa = x(CYC.th0);
+    const dt = d / (6 * rpm), sp = 2 * CYL.stroke * rpm / 60, c2 = 3.24e-3 * CYC.vd * T1 / (p1 * V1);
+    const hk = 3.26 * Math.pow(CYL.bore, -0.2) * dt;
+    for (let i = 0; i < CYC.n; i++) {
+      const th = CYC.th0 + (i + 1) * d, dV = V[i + 1] - V[i], T = p * V[i] / (m * K.R);
+      const g = clamp(1.40 - 0.000075 * T, 1.26, 1.37);
+      const xb = x(th), dQ = Q * (xb - xa); xa = xb;
+      // heat to the walls, after Woschni: gas speed from the piston plus a term for the burning charge
+      const w = 2.28 * sp + c2 * Math.max(0, p - p0 * Math.pow(V[0] / V[i], nc));
+      const dQw = hk * Math.pow(p * w / 1000, 0.8) * Math.pow(T, -0.55) * A[i] * (T - 450);
+      // first law for the step, taken at its middle so a 2 degree step is fine enough
+      const k1 = ((g - 1) * (dQ - dQw) - g * p * dV) / V[i], pm = p + 0.5 * k1;
+      const dp = ((g - 1) * (dQ - dQw) - g * pm * dV) / (0.5 * (V[i] + V[i + 1]));
+      W += pm * dV; Qw += dQw;
+      if (dp / d > rise) rise = dp / d;
+      p += dp;
+      if (p > pmax) pmax = p;
+    }
+    let lo = soc, hi = soc + b.dur;
+    for (let k = 0; k < 12; k++) { const mid = 0.5 * (lo + hi); if (x(mid) < 0.5) lo = mid; else hi = mid; }
+    return { w: W / E, qw: Qw / E, pmax: pmax / 1e5, rise: rise / 1e5, ca50: lo, ca90: soc + 0.48 * b.dur };
+  }
+
   // ---------- default set-ups ----------
   const DEFAULTS = {
     // crrAdd (extra rolling resistance off the tarmac) and altAdd (height climbed) come from the drive view.
@@ -197,13 +322,21 @@
       gears: [3.692, 2.132, 1.397, 1.0, 0.77], reverse: 3.429, transfer: 1.410, transferLow: 3.320, axle: 3.54,
     },
     engine: {
-      intercoolerEff: 0.72,   // Allisport full-width core
+      // The truck's intercooler is Allisport's full-size unit (SKU AS04-3): a 320 x 500 x 55 mm core
+      // with 51 mm pipes, in front of the radiator. Allisport publishes no temperature or
+      // pressure-drop figure for it (product page, fitting instructions and its article on the core
+      // were all read), so the
+      // share of the compressor's heat it removes is ASSUMED. At full load a point of it is worth
+      // about 3 C of exhaust temperature. A charge temperature sensor would replace it.
+      intercoolerEff: 0.72,
       compEff: 0.68,
       turbo: 'vnt',           // the truck has Allisport's Turbo Technics VGT; 't25' is the factory unit
       boostLimit: 1.25,       // bar gauge, held by the wastegate or the VNT vanes
       governor: 'minmax',     // 'minmax' (workshop manual) or 'allspeed' (Petersen's description)
       exhaust: 'delete',      // the truck has no centre silencer: straight through to the rear box
       exhFrac: 0.355,         // share of fuel energy leaving in the exhaust
+      lift: 1.54,             // static pump timing: mm of plunger lift at TDC (1.54 is Bosch's setting)
+      nozFlow: 1.0,           // injector nozzle hole area against the factory nozzle: see NOZZLES
     },
     // stroke: travel between the pin's stops, set by the nylon spacer (7.0 as Bosch builds it; a
     // thinner spacer, or none, lets the pin go further down the cone)
@@ -222,6 +355,12 @@
       fault: 'none',          // 'none' | 'map' | 'power'
       pedalMap: false, pedalExp: 1.5,                      // limit shaped by pedal position
       spool: false, spoolLambda: 1.18, spoolTime: 1.5,     // short richer burst on a fast stab
+      // Timing under the controller as well (not part of the proposal): a valve on the timing
+      // device, as Bosch's electronic VE pumps have. tTrim is crank degrees earlier than the pump's
+      // own curve, given back as the cylinder pressure the controller works out nears pLimit.
+      // ASSUMED limit: no figure for this engine was found. The model puts the hand-tuned truck at
+      // about 140 bar and the factory engine at about 125.
+      tOn: false, tTrim: 4, pLimit: 150,
     },
   };
   // Exhaust systems. bp is the back-pressure after the turbine at rated flow, in bar: ASSUMED values.
@@ -355,6 +494,7 @@
       this.lamSens = 6; this.lamDelay = [];
       this.fuelUsedMg = 0; this.smokeDose = 0; this.egtPeak = 0;
       this.driverI = 0;
+      this.tim = null;
       this.out = {};
       if (this.ctrl) {
         const c = this.ctrl;
@@ -370,6 +510,53 @@
     }
     rpmFromSpeed() {
       return (Math.abs(this.vw) / this.world.cfg.vehicle.wheelR) * this.ratio() * 60 / (2 * Math.PI);
+    }
+
+    /** Timing and burn for this instant, against the factory timing and nozzles at the same speed,
+     *  fuel and air. gain: work from the fuel, 1 = factory. exh: share of the fuel's energy moved
+     *  into (or out of) the exhaust. late: how much richer the mixture acts for smoke. The answer is
+     *  kept until the engine's state has moved, so a steady hold costs nothing. */
+    timing(rpm, q, airMg, tCharge, lambda) {
+      const e = this.world.cfg.engine, d = this.world.cfg.digi, c = this.tim;
+      const flow = e.nozFlow || 1;
+      const trim = this.kind === 'digi' && d.tOn ? d.tTrim : 0, limit = d.pLimit;
+      if (c && Math.abs(c.rpm - rpm) < 12 && Math.abs(c.q - q) < 0.2 && Math.abs(c.air - airMg) < 4 && Math.abs(c.tc - tCharge) < 2
+          && c.lift === e.lift && c.flow === flow && c.trim === trim && c.limit === limit) return c;
+      const o = { rpm, q, air: airMg, tc: tCharge, lift: e.lift, flow, trim, limit, gain: 1, exh: 0, late: 0, trimNow: 0 };
+      const set = { staticDeg: staticDegFor(e.lift), flow, trim };
+      const fuelMg = q * K.rhoFuel, ce = combustionEff(lambda);
+      let b = injectionTiming(rpm, q, airMg, tCharge, set);
+      if (q < 3) {                                           // idling on almost nothing, or the overrun
+        o.soi = b.soi; o.ca50 = b.soc; o.inj = b.inj;
+        o.pmax = airMg * 1.03e-6 * K.R * (tCharge + 25) / CYC.vIvc * Math.pow(CYC.vIvc / CYC.vc, 1.35) / 1e5;
+        return (this.tim = o);
+      }
+      let act = burnCycle(rpm, airMg, fuelMg, tCharge, ce, b);
+      // the controller gives back as much of its extra advance as it takes to stay under the limit
+      if (trim > 0 && act.pmax > limit) {
+        let lo = 0, hi = trim;
+        for (let k = 0; k < 5; k++) {
+          set.trim = 0.5 * (lo + hi);
+          b = injectionTiming(rpm, q, airMg, tCharge, set);
+          if (burnCycle(rpm, airMg, fuelMg, tCharge, ce, b).pmax > limit) hi = set.trim; else lo = set.trim;
+        }
+        set.trim = lo;
+        b = injectionTiming(rpm, q, airMg, tCharge, set);
+        act = burnCycle(rpm, airMg, fuelMg, tCharge, ce, b);
+      }
+      o.trimNow = set.trim * clamp((rpm - 900) / 400, 0, 1);
+      o.soi = b.soi; o.ca50 = act.ca50; o.inj = b.inj; o.pmax = act.pmax; o.rise = act.rise;
+      if (e.lift !== TIMING.lift || flow !== 1 || set.trim !== 0) {
+        const rb = injectionTiming(rpm, q, airMg, tCharge, { staticDeg: TIMING.staticDeg, flow: 1, trim: 0 });
+        const ref = burnCycle(rpm, airMg, fuelMg, tCharge, ce, rb);
+        o.gain = act.w / ref.w;
+        o.exh = (ref.w - act.w) - (act.qw - ref.qw);
+        // Smoke. A burn that ends later leaves the soot less time to burn out (ASSUMED: one degree
+        // acts like 0.006 of lambda). And a bigger nozzle sprays at a lower pressure, which shows
+        // at low speed, where the pump has little pressure to spare (ASSUMED size).
+        o.late = 0.006 * (act.ca90 - ref.ca90) + 0.25 * (flow - 1) * clamp((2400 - rpm) / 1400, 0, 1);
+      }
+      return (this.tim = o);
     }
 
     step(pedal, dt, fixedRpm) {
@@ -415,7 +602,12 @@
       // ---- torque ----
       // ce: the fuel that burns and gives its work (combustion completeness x how late it burns)
       const ce = combustionEff(lambda) * loadEff(q);
-      const imep = etaInd(rpm) * ce * fuelMg * 1e-6 * K.LHV / K.Vcyl;
+      // tim: injection timing and nozzles, as a difference from the factory ones (see timing())
+      const tim = this.timing(rpm, q, airMg, tCharge, lambda);
+      const imep = etaInd(rpm) * ce * tim.gain * fuelMg * 1e-6 * K.LHV / K.Vcyl;
+      // share of the fuel's energy that leaves in the exhaust; a later burn sends more of it there
+      const exhBase = e.exhFrac + 0.02 * (rpm / 4000) + 0.10 * (1 - combustionEff(lambda));
+      const exhFrac = Math.max(0.1, exhBase + tim.exh);
       // a freer exhaust means less pumping work against the turbine, counted against the factory system
       const ex = EXHAUSTS[e.exhaust] || EXHAUSTS.stock, freer = EXHAUSTS.stock.bp - ex.bp;
       const flowN = rpm * PR / 8000;
@@ -427,7 +619,8 @@
       const tb = TURBOS[e.turbo] || TURBOS.t25;
       const flow = rpm * PR;
       const turbEff = 1 / (1 + Math.pow(tb.flowHalf / flow, 4));
-      const X = tb.C * (1 + 0.5 * freer) * turbEff * fuelMg * ce;   // and a little more turbine work
+      // (and a little more turbine work from a freer exhaust, or from a later, hotter burn)
+      const X = tb.C * (1 + 0.5 * freer) * turbEff * fuelMg * ce * (exhFrac / exhBase);
       let lo = 1, hi = 3.5;
       for (let i = 0; i < 22; i++) {
         const mid = 0.5 * (lo + hi);
@@ -446,7 +639,6 @@
       if (this.boost < 0) this.boost = 0;
 
       // ---- exhaust gas temperature before the turbo ----
-      const exhFrac = e.exhFrac + 0.02 * (rpm / 4000) + 0.10 * (1 - combustionEff(lambda));
       const dT = fuelMg > 0.05 ? exhFrac * K.LHV / (K.cpExh * (lambda * K.AFRst + 1)) : 0;
       // on the overrun the manifold only sees warm compressed air
       const egtSS = tCharge + Math.max(dT, 95) - 273.15;
@@ -461,7 +653,7 @@
       this.lamSens += (lamArrived - this.lamSens) * Math.min(1, dt / 0.15);
 
       // ---- smoke ----
-      const fsn = q > 1 ? smokeFSN(lambda, rpm) : 0;
+      const fsn = q > 1 ? smokeFSN(lambda - tim.late, rpm) : 0;
       const opacity = opacityFromFSN(fsn);
 
       // ---- vehicle ----
@@ -518,6 +710,8 @@
       o.bsfc = powerKw > 1 ? (fuelRate * 3.6) / powerKw : 0;  // g/kWh
       o.accel = this.accel || 0; o.pr = PR; o.assist = 0;
       o.wheelKmh = this.vw * 3.6; o.overRev = rpm > 4750; o.low = !!this.world.manual.low;
+      // timing: start of injection (degrees before TDC), half burned (after TDC), peak cylinder pressure
+      o.soi = -tim.soi; o.ca50 = tim.ca50; o.pmax = tim.pmax; o.injDeg = tim.inj; o.tGain = tim.gain; o.tTrim = tim.trimNow;
       if (this.ctrl) {
         o.zCmd = this.ctrl.zCmd; o.qLimit = this.ctrl.qLimit; o.limiter = this.ctrl.limiter;
         o.trim = this.ctrl.trim; o.derate = this.ctrl.derate; o.airEst = this.ctrl.airEst; o.assist = this.ctrl.assist;
@@ -792,11 +986,13 @@
     for (const rpm of rpms) {
       rig.gear = 0; rig.boost = 0.3; rig.egtGas = 500; rig.egtProbe = 500; rig.lamDelay = [];
       if (rig.ctrl) { rig.ctrl.derate = 0; rig.ctrl.trim = 1; }
+      rig.tim = null;
       let o;
       for (let i = 0; i < steps; i++) o = rig.step(1, dt, rpm);
       rows.push({
         rpm, torque: o.torque, powerKw: o.powerKw, boost: o.boost, q: o.q,
         lambda: o.lambda, egt: o.egtGas, opacity: o.opacity, bsfc: o.bsfc,
+        soi: o.soi, ca50: o.ca50, pmax: o.pmax, injDeg: o.injDeg, tGain: o.tGain,
       });
     }
     return rows;
@@ -807,6 +1003,7 @@
     volEff, pumpSpeedFactor, benchSpeedFactor, engineShare, combustionEff, loadEff, smokeFSN, opacityFromFSN, atmosphere,
     rotationShift, hwDepth, hwStroke, hwSlope, followerTravel, stopQuantity, pinForQuantity, mechPinPosition,
     governorDemand, governorCut, benchDelivery,
+    CYL, TIMING, NOZZLES, deviceTravel, staticDegFor, injectionTiming, burnCycle,
     interp, clamp,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -69,7 +69,7 @@ three things before any metal is cut:
 What is in it:
 
 - **Scripted runs** such as a third-gear pull, a standing start, an overtake in 5th, towing up a hot
-  grade, and the same pull at 3000 m. Both trucks are logged on eight charts, and the log copies out
+  grade, and the same pull at 3000 m. Both trucks are logged on eleven charts, and the log copies out
   as CSV in the columns a real logger would write.
 - **Set-up panels** for the stock pump (the same adjustments you would turn by hand) and for the
   digital map (lambda floor, torque ceiling, EGT limit, modes, optional pedal map and spool assist).
@@ -124,7 +124,9 @@ hold, where the stock pump keeps fuelling. In words:
   how much of the test-bench fuel does work in the engine at high revs, and how hard the follower
   pushes on the pin. The last one sets the motor size.
 - **It only moves the full-load stop.** It will not change idle, cruise economy or part-throttle
-  feel, and it does not touch injection timing.
+  feel, and it does not touch injection timing. (The bench can try timing as a separate question.
+  In the model it is a modest lever: a few percent of torque, paid for in cylinder pressure. See
+  "Injection timing and nozzles" below.)
 - **It cannot make boost arrive sooner.** At sea level, against a well set-up pump, the bench shows
   nearly the same acceleration with less smoke. The clear gains are in thin air, on long hot climbs
   and in being able to change the tune.
@@ -137,8 +139,9 @@ hold, where the stock pump keeps fuelling. In words:
   only one automotive unit has a published rating that covers it.
 - **It is only as good as its calibration.** The fuel the controller thinks it commands comes from a
   table, which is why the wideband sensor matters.
-- **No finished build of this was found.** The nearest relatives are pneumatic bleed controllers
-  and one forum project that stopped at the parts-ordering stage.
+- **No finished build of this was found, though the idea is old.** Bosch and Daimler-Benz patented
+  a stepper on the full-load stop in the 1980s. The nearest relatives in owners' hands are
+  pneumatic bleed controllers and one forum project that stopped at the parts-ordering stage.
 - **The model is simple.** It is a mean-value engine model. The smoke-against-lambda curve and the
   turbo lag are generic shapes, and how early the variable-vane turbo spools is an estimate.
 - **How it was made.** The research, the model and the code were produced with an AI assistant
@@ -146,6 +149,25 @@ hold, where the stock pump keeps fuelling. In words:
 
 This is not a kit or a set of instructions. Changing the fuelling of a diesel can run it away or
 overheat it.
+
+## What others have built and published
+
+A search of patents, Bosch workshop literature and the Land Rover, VW, Cummins and Toyota owner
+communities is written up in [docs/research.md](docs/research.md). In short:
+
+- **Bosch patented the idea in the 1980s**: a stepper on the full-load stop, in one version with a
+  follower pin riding a motor-driven cone. The patents find an end stop and count steps from it,
+  keep the governor's force off the motor, and (Daimler-Benz) put fixed stops just outside the
+  working range. Fixed stops are already part of this design; homing should be.
+- **Other communities' exhaust temperature limits agree with the bench's modes.** Their smoke
+  limits only partly do: Toyota owners run leaner at full load than the Road, Tow and Sport modes
+  allow, and VW's factory limit sits between Road and Sport.
+- **VW owners fit this pump to their engines**, and the static timing they quote agrees with
+  Bosch's sheet.
+- **Bosch has its own names** for what Cummins owners call the AFC, the fuel pin and the star
+  wheel, which helps in finding its workshop instructions.
+- **Not found**: degrees of timing per millimetre of timing piston from Bosch, the compensator's
+  spring rate, or a cylinder pressure limit for this engine.
 
 ## Try it
 
@@ -210,6 +232,7 @@ sensor plan, what is known against what is guessed, and the sources.
 | `build_idle.py` | Cuts those loops from the recordings (constant speed, one-off sounds repaired, seamless) |
 | `render_voice.js` | `node render_voice.js <dir>`: renders idle and a pull offline, to compare with the recordings |
 | `validate.js` | `node validate.js stock t25` or `node validate.js tuned vnt`: checks the model against factory figures |
+| `docs/research.md` | What others have built and published: patents, Bosch instructions, other pump communities |
 | `docs/img/` | The pictures on this page |
 
 `tools/analysis/` holds the one-off scripts behind the checked-in sound data and the road: the
@@ -219,6 +242,10 @@ spotting on the recordings (`gears.py`), the idle search and level match (`idle_
 `idle_render.js`, `idle_calib.py`), the hiss measurement (`hiss_check.js`) and the road checks
 (`track_check.js`, `track_plot.py`). They were written to be run once; some expect files from
 earlier steps beside them. The recordings themselves are not in the repository.
+
+`node tools/analysis/timing_check.js` prints what the timing sketch says: the factory pump's timing
+through the speed range, what a change of static timing or nozzle does, and the digital head with
+timing under the controller.
 
 Two of them are tests worth re-running after a change to the handling or the trail.
 `node tools/analysis/chassis_check.js` drives `sim.js` and `chassis.js` together on plain test
@@ -238,7 +265,14 @@ cruise, which match the factory figures and owners' reports.
 
 The bench defaults to the truck's turbo: Allisport's Turbo Technics variable-vane unit (SKU ASE04).
 Published: boost-pressure vane actuator, pre-set to 1.25 bar. How early it spools (`TURBOS.vnt` in
-`sim.js`) is an estimate that a boost gauge reading can correct. The governor can be switched
+`sim.js`) is an estimate that a boost gauge reading can correct. The intercooler is Allisport's
+full-size unit (SKU AS04-3: a core of 320 by 500 by 55 mm, 51 mm pipes). No temperature or
+pressure-drop figure is published for it, so the share of the compressor's heat it removes
+(`intercoolerEff`, 0.72) is assumed. At full load a point of it is worth about 3 &deg;C of exhaust
+temperature. At sea level it does not change torque with the mechanical compensator, because the
+pump sets the fuel. It matters where the digital controller is held back by exhaust temperature: on
+the towing climb the digital truck ends at 70.0, 73.6 and 77.2 km/h with 0.65, 0.72 and 0.80. A
+charge temperature sensor in the manifold replaces the assumption. The governor can be switched
 between min-max and all-speed, and the digital controller has an optional pedal map and spool
 assist. `EXHAUSTS` in `sim.js` holds three exhaust systems (factory, no centre silencer, straight
 pipe) with their sound settings and an assumed back-pressure worth about 1 % of power.
@@ -343,6 +377,92 @@ full-throttle pull with an eye on the gauge would. The bench shows both scales. 
 (2800 rpm, full load): the max-fuel screw at 40 gives 70.5 mm3, lambda 1.54, 646 C and 81 kW; at
 44, 74 mm3, lambda 1.47, 676 C and 84 kW. Thinning the spacer does the same from the other end:
 with none, 77 mm3, lambda 1.41 and 700 C (1292 F) at 2800 rpm, and 82 mm3 with 731 C at 1800.
+
+## Injection timing and nozzles
+
+The concept leaves injection timing alone. The bench can still ask what timing would be worth. Two
+sliders act on both trucks: the pump's static timing (plunger lift at TDC, the figure a dial gauge
+in the back of the pump reads) and the flow of the injector nozzles. The digital side has an
+optional timing control, a valve on the pump's timing device as Bosch's electronic VE pumps have,
+which injects earlier than the pump's own curve until a cylinder pressure limit is reached. Charts
+and readouts show where injection starts, where half the fuel has burned, and the peak pressure.
+
+**Published or measured.** Static timing is 1.54 mm of plunger lift at TDC (1.40 mm on engines with
+electronic EGR; Bosch's sheet and the workshop manual). The same sheet gives the timing device's
+travel: 1.1 to 1.9 mm at 2400 engine rpm, 3.5 to 3.9 at 3200, 5.2 to 6.0 at 4000. A straight line
+through those reaches zero at about 1850 rpm, so below peak-torque speed the pump runs on its
+static timing alone. Bosch's booklet on these pumps gives the device's ceiling as 24 crank degrees
+and describes the electronic version's valve and needle-lift feedback. Land Rover sold such a
+300Tdi (the "EDC" engine of the automatic Discovery). Allisport's fitting instructions for the
+intercooler say a slight advance of the timing can help, without giving an amount.
+
+**How it is worked out.** Start of delivery at the pump, a lag to the nozzle, an ignition delay
+from the gas the fuel meets (Watson's fit), then a burn in two parts: the fuel that arrived during
+the delay at once, the rest over the injection and a tail. A single-zone closed cycle (compression,
+heat release, heat to the walls after Woschni, expansion) gives the work, the wall loss and the peak
+pressure. The factory timing with the factory nozzles is the calibration: with those, every figure
+on this page is unchanged. For any other setting the cycle is run twice, as set and as factory, at
+the same speed, fuel and air, and only the difference is applied: to torque, to the share of the
+fuel's energy that leaves in the exhaust (so to exhaust temperature and to the turbine), and a
+little to smoke.
+
+**Assumed** (`TIMING` in `sim.js`): the crank degrees in a millimetre of device travel (2.5;
+figures from other VE pumps are 2.1 for VW, 2.5 for Cummins and at most 2.8 from Toyota's travel
+under Bosch's ceiling, none measured on this pump: see [docs/research.md](docs/research.md)) and in a millimetre of plunger lift (10,
+from another VE pump); where the factory burn sits (it starts about 2 degrees after TDC at peak
+torque, later than best torque, as engines of that time were timed for noise and NOx); the lag,
+the injection's length and the burn's shape. With 2.5 degrees per millimetre the device keeps the
+middle of the burn within half a degree of where it was at peak torque, all the way to 4000 rpm,
+which is what it is there to do (the bench used 2.9 until December 2026, which let it drift 2
+degrees early). The figure is geometry: 114.6 divided by the millimetres between the pump shaft's
+centre line and the timing piston's, worked out from how the device is built and not taken from
+Bosch, so a ruler on the pump would replace it. As a check on the whole, a degree of timing comes
+out at 0.4 to 0.9 % of torque, 3 to 5 bar of peak pressure and 7 to 9 &deg;C of exhaust temperature
+(hand-tuned pump, VNT). Published tests of comparable engines report 0.5 to 1 %, 4 to 5 bar and 5 to 10 &deg;C.
+
+**What it says** (hand-tuned pump, VNT, full load; `node tools/analysis/timing_check.js`):
+
+| Static timing | Torque at 1400 / 2800 / 4000 rpm | Exhaust temperature | Peak cylinder pressure |
+|---|---|---|---|
+| 1.34 mm, about 2&deg; later | -1.1 / -1.8 / -1.8 % | +18 / +19 / +16 &deg;C | -10 / -8 / -7 bar |
+| 1.54 mm, Bosch's setting | 282 / 264 / 221 N m | 648 / 617 / 607 &deg;C | 141 / 140 / 137 bar |
+| 1.64 mm, about 1&deg; earlier | +0.4 / +0.8 / +0.8 % | -7 / -9 / -8 &deg;C | +5 / +4 / +3 bar |
+| 1.74 mm, about 2&deg; earlier | +0.7 / +1.5 / +1.6 % | -13 / -18 / -15 &deg;C | +9 / +9 / +7 bar |
+
+In the 80 to 110 km/h overtake in 5th that is 18.0 s at two degrees earlier, 18.7 s as set and
+19.6 s at two degrees later, with the truck as driven.
+
+- **Timing is a modest lever.** Best-torque timing is 8 to 12 degrees earlier than the factory
+  setting from 1800 rpm up. It is worth 3.5 to 5 % of torque and an exhaust 60 to 80 &deg;C cooler, and
+  it takes the peak pressure from about 140 to about 180 bar. Over the range of the device figure
+  (2.1 to 2.9 degrees per millimetre) the gain at 4000 rpm is between 7 and 3 %, and two degrees
+  either way does the same as in the table.
+- **It is not where the missing fuel went.** The model leaves out 18 % of the bench quantity at
+  4000 rpm to match the factory's power (`EN_V`). Late burning that timing could recover is a few
+  percent, so most of that share is something else: fuel not delivered through real injectors at
+  speed, or a longer burn than the sketch draws.
+- **The truck already runs above factory pressure.** The model puts the factory engine at up to
+  about 125 bar at full load and the hand-tuned pump with 1.25 bar of boost at about 140. Every
+  degree earlier adds 3 to 5 bar to that. No limit for this engine was found, so the bench's
+  150 bar default for the timing control is an assumption.
+- **Timing control on the digital head** has modest room at sea level for that reason: held to
+  150 bar it gives 1.5 to 2.6 % more torque from 1800 rpm up, with the exhaust 17 to 34 &deg;C cooler.
+  It does more where
+  the digital head is held back by exhaust temperature and the air is thin, because cylinder
+  pressure is lower there. On the towing climb (1800 m, 35 &deg;C) with up to 6 degrees it ends at
+  77.9 km/h against 73.6, the exhaust peaking at 682 &deg;C against 707; the stock pump ends at
+  78.1 km/h with its exhaust at 740 &deg;C.
+- **Nozzles.** Two parts catalogues (not Bosch) list the factory nozzle, DSLA 145 P 366, with five
+  holes of 0.26 mm, and the International HS 2.8 nozzle sold as an upgrade for this engine,
+  DSLA 140 P 1112, with five of 0.215 mm: 68 % of the area. No flow figure is published for
+  either, sellers describe the 2.8 nozzle as flowing more, and no before-and-after measurement was
+  found. The model only knows flow: less of it takes longer to pass the fuel, which at 68 % costs
+  2 to 8 % of torque and adds 23 to 55 &deg;C from 1400 to 4000 rpm. It does not model the finer spray
+  a higher injection pressure gives, which may be the whole point of that nozzle, so the slider
+  shows one half of the trade and should not be read as a verdict on it.
+
+A clamp-on pickup on an injector pipe, logged against a crank signal, would replace most of the
+assumptions here with the engine's real start of injection through the speed range.
 
 ## Sound
 

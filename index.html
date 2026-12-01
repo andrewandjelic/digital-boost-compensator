@@ -365,7 +365,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
       <div class="grid-charts" id="strips"></div>
       <div class="stage-bar">
         <button type="button" class="btn small" id="btn-csv">Copy log as CSV</button>
-        <span class="hint" id="csv-note">13 channels per truck at 20 Hz, ready for a spreadsheet or MegaLogViewer.</span>
+        <span class="hint" id="csv-note">16 channels per truck at 20 Hz, ready for a spreadsheet or MegaLogViewer.</span>
       </div>
       <textarea id="csv-box" hidden aria-label="Log as CSV"></textarea>
     </section>
@@ -409,6 +409,8 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
           <div class="field"><label class="check" for="d-pmap"><input type="checkbox" id="d-pmap"> Pedal map</label><output id="d-pexp-out"></output><input type="range" id="d-pexp" min="0.6" max="2.5" step="0.1" aria-label="Pedal map progression"><span class="hint">The limit rises with pedal position. It matters most with the all-speed governor.</span></div>
           <div class="field"><label class="check" for="d-spool"><input type="checkbox" id="d-spool"> Spool assist</label><output id="d-slam-out"></output><input type="range" id="d-slam" min="1.0" max="1.3" step="0.01" aria-label="Spool assist lambda"><span class="hint">A fast stab allows this richer lambda until boost arrives.</span></div>
           <div class="field"><label for="d-stime">Assist time</label><output id="d-stime-out"></output><input type="range" id="d-stime" min="0.3" max="3" step="0.1"><span class="hint">It also ends at 80 % of the boost limit.</span></div>
+          <div class="field"><label class="check" for="d-ton"><input type="checkbox" id="d-ton"> Timing control</label><output id="d-ttrim-out"></output><input type="range" id="d-ttrim" min="0" max="10" step="0.5" aria-label="Extra advance"><span class="hint">Not part of the proposal: a valve on the pump's timing device, as Bosch's electronic VE pumps have, injecting this much earlier than the pump's own curve.</span></div>
+          <div class="field"><label for="d-plim">Cylinder pressure limit</label><output id="d-plim-out"></output><input type="range" id="d-plim" min="120" max="180" step="1"><span class="hint">Timing control gives its advance back as the peak pressure nears this. No limit is published for the engine; the model puts your truck at about 140 bar today.</span></div>
         </div>
         <div class="seg" role="group" aria-label="Inject a fault">
           <button type="button" data-seg="fault" data-value="none">No fault</button>
@@ -442,6 +444,11 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
           <button type="button" data-seg="governor" data-value="allspeed">All-speed governor</button>
         </div>
         <p class="hint">The workshop manual says min-max: the pedal sets fuel. Your tuning guide describes all-speed: the pedal sets a speed, so part pedal runs onto the stop. Try Half pedal in 3rd both ways.</p>
+        <div class="fields">
+          <div class="field"><label for="x-lift">Pump timing</label><output id="x-lift-out"></output><input type="range" id="x-lift" min="1.24" max="1.84" step="0.02"><span class="hint">Plunger lift with the engine at TDC, the figure a dial gauge in the back of the pump reads. Bosch's setting is 1.54 mm. More lift is earlier injection at every speed.</span></div>
+          <div class="field"><label for="x-noz">Nozzle hole area</label><output id="x-noz-out"></output><input type="range" id="x-noz" min="60" max="130" step="1"><span class="hint" id="x-noz-hint">Flow against the factory nozzle (5 holes of 0.26 mm). The 2.8 nozzle has 5 of 0.215 mm by two parts catalogues: 68 % by area, though no flow figure is published. Less flow takes longer to pass the fuel; the finer spray it may bring is not modelled.</span></div>
+        </div>
+        <p class="hint">Timing and nozzles are worked out as a difference from the factory ones, so with both sliders at the factory setting nothing changes. Cylinder pressure and the burn are a sketch, not a measurement: see the notes under the dyno.</p>
       </section>
 
       <section class="section">
@@ -465,9 +472,10 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
     <section class="section">
       <h3>What the model is, and is not</h3>
       <div class="prose">
-        <p>The bench runs your turbo by default: Allisport's Turbo Technics variable-vane unit, whose vanes are moved by a boost-pressure actuator pre-set to 1.25 bar. How early it makes boost is my estimate; your boost gauge can correct it. The factory figures quoted here are for the stock T25 with the factory pump setting.</p>
+        <p>The bench runs your turbo by default: Allisport's Turbo Technics variable-vane unit, whose vanes are moved by a boost-pressure actuator pre-set to 1.25 bar. How early it makes boost is my estimate; your boost gauge can correct it. The intercooler is Allisport's full-size unit, a core of 320 by 500 by 55 mm. Allisport publishes no temperature or pressure-drop figure for it, so the 72 % of the compressor's heat it is taken to remove is my assumption. At full load each point of that is worth about 3 &deg;C of exhaust temperature, and the charge temperature sensor on the logger list would replace the assumption with a reading. The factory figures quoted here are for the stock T25 with the factory pump setting.</p>
         <p>Both trucks are the same mean-value model: a 2495 cc engine with speed-density air, a turbo whose boost follows exhaust energy with a lag, a min-max governor, the pump's full-load stop, and a 1850 kg Defender 90 on 235/85R16 tyres. With the factory set-up it reproduces 266 N m at 1800 rpm, 83 kW at 4000 rpm, a 720 rpm idle, 135 km/h top speed, and about 10.6 L/100 km and 420 &deg;C EGT at a 100 km/h cruise, which match the factory figures and owners' reports.</p>
         <p>The stock pump follows Bosch's test sheet for your pump number, 0 460 414 098: 36 to 37 mm&sup3; a stroke with no boost, 51 to 52 at 0.3 bar, 66.5 to 67.5 at full boost, a pin travel of 7.0 mm, and a governor that starts to cut at about 4080 rpm. Those are test-bench figures. Taken whole at high revs they would need more fuel than the factory power can account for, so the model lets a falling share of the bench quantity do work as speed rises (all of it at 1800 rpm, 82 % at 4000). That share is fitted, not measured: one logged full-throttle pull with lambda, boost and EGT would pin it down.</p>
+        <p>Injection timing and nozzles are a sketch laid over that. The pump's timing device follows Bosch's sheet (1.1 to 1.9 mm of travel at 2400 engine rpm, 5.2 to 6.0 at 4000, none below about 1850), the static setting is the 1.54 mm of plunger lift at TDC, and a single-zone cycle works out the burn, the heat lost to the walls and the peak cylinder pressure. Only the difference from the factory timing and nozzles is applied, so the factory engine is unchanged. What is assumed: the crank degrees in a millimetre of device travel (2.5; figures from other VE pumps run from 2.1 to 2.8, none measured on this one) and of plunger lift (10), where the factory burn sits (starting about 2&deg; after TDC at peak torque), and the burn's shape. As a check, a degree of timing then does about what published tests of engines like this report: 0.4 to 0.9 % of torque, 3 to 5 bar of cylinder pressure and 7 to 9 &deg;C of exhaust temperature. With the hand-tuned pump and your turbo, two degrees earlier is worth 0.7 to 1.6 % of torque, runs the exhaust 13 to 18 &deg;C cooler and adds 7 to 9 bar. Two degrees later costs 1 to 2 % and adds 16 to 19 &deg;C. Best torque is 8 to 12 degrees earlier than the factory setting from 1800 rpm up, for 3.5 to 5 % and about 40 bar more. So timing is a modest lever, and it cannot account for the share of the bench fuel the model leaves out at speed. A pickup on an injector pipe would replace the assumptions with a measurement.</p>
         <p>The sound follows the method of Ange Yaghi's open-source <a href="https://github.com/ange-yaghi/engine-sim" target="_blank" rel="noopener">Engine Simulator</a> (MIT licence): each cylinder's exhaust pulse, with its own strength and timing, also modulates noise, and an impulse response gives the tone. Knock at each firing, the exhaust pipe and the turbo are added here. The exhaust is a 3.1 m pipe, closed at the turbine and open at the tail, so it rings at its own tones, which climb as the gas heats up; a silencer model then takes the top off. There are two listening positions, each with its own impulse response and balance, matched to the microphone you had there: the engine bay by the wheel well, and near the exhaust. With your exhaust selected and Air rush at 100 %, each sits within about 1 dB of its recording in the low, middle and high bands at idle and under load, and the clatter pulses as deeply as it does on the recording. The recordings carry a lot of steady air rush under load: it is there even in first gear at walking pace, so it is induction, turbo and gas flow more than wind. The bench plays it at half strength by default. The cabin position has no recording behind it: it is the engine-bay sound through a bulkhead that passes the low notes and loses about 7 dB per octave above 160 Hz, with wind and tyre noise that grow with road speed and more of the transfer-box whine. Your turbo's blade-pass tone sits at 15.5 to 16.6 kHz on the recording, too high for many ears and speakers, so a lower shaft whine is added with it. All of this was matched by measurement, not by ear.</p>
         <p>What it cannot tell you is the fuel your own pump gives as it is set today (the Hand-tuned set-up is a generic recipe, not your Fourby pin), how much of the bench quantity reaches the cylinders at speed, the real smoke of your injectors, or how hard the follower pushes on the pin. Those are assumptions here. Treat the differences between the two lines as the kind of behaviour to expect, not as predicted numbers.</p>
       </div>
@@ -552,7 +560,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
 
       <section class="section prose">
         <h2>Has anyone built this?</h2>
-        <p>The research found no finished, documented build of a motor driving a VE boost pin. The nearest relatives:</p>
+        <p>The research found no finished, documented build of a motor driving a VE boost pin. The idea itself is old: Bosch patented a stepper on the full-load stop of a distributor pump in the 1980s, in one version with a follower pin riding a motor-driven cone, and Daimler-Benz did the same for an in-line pump. Both Bosch designs find an end stop and count steps from it, and Daimler-Benz puts fixed stops just outside the working range. The nearest relatives in owners' hands:</p>
         <ul>
           <li>A 2012 Arduino forum project to replace the AFC diaphragm on a Cummins P7100 with a linear actuator reading boost, speed and EGT. The last readable post was at the parts-ordering stage.</li>
           <li>vntlda, an open-source Arduino turbo controller, which can bleed the pressure the LDA sees at high EGT.</li>
@@ -610,7 +618,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
         <ul>
           <li>20 to 50 samples a second is enough; the wideband controller sends 50.</li>
           <li>Write CSV to a card for MegaLogViewer or a spreadsheet, and send the same frames over CAN to a phone dash such as RealDash.</li>
-          <li>The bench on the first tab mocks this up: the eight charts are the log, and Copy log as CSV gives the same columns a real logger would write.</li>
+          <li>The bench on the first tab mocks this up: the eleven charts are the log, and Copy log as CSV gives the same columns a real logger would write.</li>
           <li>Useful derived channels: air per stroke, fuel per stroke, estimated torque, fuel flow, and a count of seconds spent below the lambda floor.</li>
         </ul>
       </section>
@@ -649,6 +657,8 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
           <tr><th scope="row">300 Tdi engine overhaul manual</th><td>Searched</td><td>Mechanical overhaul only. The pump is held by three nuts on the timing cover plus a rear bracket, 25 N m. Nothing on pump internals, boost or fuelling.</td></tr>
           <tr><th scope="row">Falcon Turbos hybrid 452055</th><td>In full</td><td>54 mm or 56 mm billet compressor with an 18 psi actuator. Both need the pump re-adjusted by hand. A limit computed from measured air would follow the extra air by itself, up to the fuel ceiling.</td></tr>
           <tr><th scope="row">Defender2, air intake and fuel efficiency</th><td>Both pages</td><td>One owner's economy records (18 mpg rising to about 30 after an intercooler, hoses and pump work). No boost, temperature or EGT measurements.</td></tr>
+          <tr><th scope="row">NAS-ROW, 200/300Tdi advanced tuning</th><td>All three pages</td><td>A compilation, mostly of VW and Cummins practice, with no dyno, wideband or timing figure from a Land Rover. Kept: owners' EGT limits ahead of the turbo (about 1300 &deg;F as the safe limit, two who lift at 1200 &deg;F), the factory nozzle's hole size (agrees with the catalogues), and a figure for the timing piston (0.016 in of travel per degree, about 2.5 degrees per millimetre), which the bench now uses.</td></tr>
+          <tr><th scope="row">Allisport intercooler page, fitting instructions and core article</th><td>In full</td><td>Core size and pipe diameter. No charge temperature, pressure-drop or dyno figure. The instructions say a slight timing advance can help, without an amount.</td></tr>
           <tr><th scope="row">Turbo Rebuild hybrid turbo pages (two)</th><td>Blocked</td><td>The site refused automated reading.</td></tr>
           <tr><th scope="row">Two YouTube videos (pump timing with a dial gauge, fuel pump tune)</th><td>Titles only</td><td>Video content could not be read.</td></tr>
           <tr><th scope="row">CarJunkeez, 300TDI and 200TDI injector pump modification (the video you sent)</th><td>Transcript</td><td>A common tune in words: the pin turned to its steepest side, about 2 mm sanded off the nylon spacer for more pin travel, and the star wheel turned about three quarters of a turn. It confirms what the spacer is for.</td></tr>
@@ -718,6 +728,9 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
           <li><a href="https://thosbryant.wordpress.com/2024/09/23/bosch-ve-diesel-injection-pump-calibration-test-with-lda-data-volvo-d24t-engine/" target="_blank" rel="noopener">Volvo D24T VE test plan with LDA data</a></li>
           <li><a href="https://forum.arduino.cc/t/cummins-fuel-control/104802" target="_blank" rel="noopener">Arduino forum, Cummins fuel control with an actuator</a></li>
           <li><a href="https://github.com/vanbcguy/vntlda" target="_blank" rel="noopener">vntlda</a> and <a href="https://www.dieselworldmag.com/diesel-technology/inside-afc-live/" target="_blank" rel="noopener">AFC Live</a> (pneumatic control)</li>
+          <li>Patents for a motor on the full-load stop: Bosch <a href="https://patents.google.com/patent/US4811709A/en" target="_blank" rel="noopener">US 4,811,709</a> and <a href="https://patents.google.com/patent/US4526146A/en" target="_blank" rel="noopener">US 4,526,146</a>, Daimler-Benz <a href="https://patents.google.com/patent/US5036815A/en" target="_blank" rel="noopener">US 5,036,815</a> (homing against a stop, force relief, fixed end stops)</li>
+          <li><a href="https://archive.org/download/warchive/W-400_043_text.pdf" target="_blank" rel="noopener">Bosch W-400/043</a>, checking and adjusting VE pumps with the compensator (turning the diaphragm is Bosch's own adjustment)</li>
+          <li><a href="https://controls.is/manuals/dsl1.pdf" target="_blank" rel="noopener">DSL1 manual</a>, an independent controller that can run an electronic VE pump (fuel request capped by a boost-based limit table)</li>
           <li><a href="https://workshop-manuals.com/landrover/discovery300tdi/19_fuel_system_tdi/description_and_operation/operation_edc/" target="_blank" rel="noopener">Land Rover 300Tdi EDC description</a></li>
           <li><a href="https://www.vag-technique.fr/ext_files/ssp/vw/SSP_153_Engine_1-9_ltr-TDI-Industrial_EN.pdf" target="_blank" rel="noopener">VW SSP 153</a> (electronic VE pump fail-safes)</li>
           <li><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC7700508" target="_blank" rel="noopener">Wideband pressure error on a diesel</a></li>
@@ -727,6 +740,8 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
           <li><a href="https://forum.ih8mud.com/threads/guide-to-tuning-your-1hd-t-or-1hd-ft-or-ve-rotary-injection-pump.1303044/" target="_blank" rel="noopener">ih8mud VE tuning guide</a> (runaway warning)</li>
           <li><a href="https://www.autoexpress.co.uk/land-rover/range-rover/100672/how-to-give-your-tdi-a-boost" target="_blank" rel="noopener">Auto Express, How to give your TDI a boost</a>, <a href="https://www.legionlandrover.com/manuales/300%20tdi%20overhaul%20manual.pdf" target="_blank" rel="noopener">300 Tdi overhaul manual</a> and <a href="https://falconturbos.com/product/land-rover-300tdi-452055-upgrade-turbo/" target="_blank" rel="noopener">Falcon Turbos 452055 hybrid</a> (your bookmarks)</li>
           <li><a href="https://www.allisport.com/shop/performance-products/vgthybrid-turbos/allisport-land-rover-300-tdi-vnt-turbo-direct-replacement-turbocharger/" target="_blank" rel="noopener">Allisport 300 Tdi VGT turbocharger</a> (your turbo: boost-operated vanes, 1.25 bar pre-set)</li>
+          <li><a href="https://www.allisport.com/shop/performance-products/intercoolers/land-rover-defender-300-tdi-intercooler-kit/" target="_blank" rel="noopener">Allisport Defender 300 Tdi full size intercooler</a> (your intercooler: core size and pipe diameter; no temperature or pressure-drop figures)</li>
+          <li><a href="https://web.archive.org/web/20200130090400/http://vwdiesel.net/forum/index.php/topic,6427.30.html" target="_blank" rel="noopener">vwdiesel.net, mechanical TDI pump thread</a> (archived; a pump builder gives 9.5 mm of timing piston as 20 crank degrees) and <a href="https://lc100e.github.io/pdf/rm/rm617e/m_fu_0070.pdf" target="_blank" rel="noopener">Toyota's manual for the 1HD-T pump</a> (timer piston travel against speed): with the Cummins owners' figure, the three behind the 2.5 degrees per millimetre of timing piston</li>
           <li><a href="https://www.haydonkerkpittman.com/products/linear-actuators/hybrid-stepper/size-11" target="_blank" rel="noopener">Size 11 linear stepper</a>, <a href="https://www.omc-stepperonline.com/nema-14-non-captive-acme-linear-stepper-motor-1-5a-47mm-stack-screw-lead-6-35mm-0-25-lead-length-200mm-14n19s1504rf5-200rs" target="_blank" rel="noopener">NEMA 14 linear stepper</a> and <a href="https://www.hella.com/microsite-electronics/en/Products/Universal-Turbo-Actuator-4905/" target="_blank" rel="noopener">Hella turbo actuator</a></li>
         </ol>
       </section>
@@ -735,7 +750,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="sim.js?v=1796043213"></script>
+<script src="sim.js?v=1796152843"></script>
 <script src="view3d.js?v=1795989633"></script>
 <script src="track.js?v=1796014114"></script>
 <script src="chassis.js?v=1796016056"></script>
@@ -744,7 +759,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
 <script src="voice.js?v=1795999472"></script>
 <script src="idle.js?v=1796000070"></script>
 <script src="audio.js?v=1796014281"></script>
-<script src="app.js?v=1796043308"></script>
+<script src="app.js?v=1796125458"></script>
 
 </body>
 </html>
